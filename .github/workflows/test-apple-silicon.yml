@@ -1,0 +1,24 @@
+# Started by hand: GitHub often has no free Apple silicon machine, and a job that never starts would look like a failed test.
+# Every release is tested on an Apple silicon Mac with Shapr3D itself before it is published.
+name: test on Apple silicon
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Reading, modelling and safety (Shapr3D itself is not available here)
+        run: uv run --python 3.12 --with mcp python tests/test_bridge.py

@@ -1,0 +1,21 @@
+# Help
+
+First see what works:
+
+```sh
+shapr3d-bridge status
+```
+
+| What you see | What to do |
+|---|---|
+| The helper is on in System Settings, but still refused | macOS ties the permission to one version of the helper. Remove it from the list with **-** and add it again. |
+| The helper is not in the list | Drag it in from Finder, or click **+**, press Shift+Cmd+G, enter `~/Applications` and pick *Bridge Helper for Shapr3D*. It is the Applications folder in your **home folder**, not the main one. |
+| `shapr3d-bridge`: command not found | Run `uv tool update-shell` and open a new terminal. |
+| The agent does not know the tools, or misses a new one after an update | Start a new session. In Claude Desktop quit the app completely first. For OpenCode run `opencode service restart`. |
+| "the file was not found" after an export | Allow your agent or terminal to read Downloads, Desktop and Documents in Privacy & Security > Files and Folders. |
+| "a dialog is open in Shapr3D" | Close the dialog in the app. The bridge leaves your dialogs alone. |
+| "the import could not be verified" | Look into Shapr3D before you try again, the part may already be there. |
+| A format cannot be exported | Some formats depend on your Shapr3D plan. SVG needs a visible sketch, PDF a drawing. |
+
+Still stuck? [Open an issue](https://github.com/CzechPrint3D/shapr3d-bridge/issues/new/choose) with the output of `shapr3d-bridge status`. Issues are public, so leave out private
+names and designs.

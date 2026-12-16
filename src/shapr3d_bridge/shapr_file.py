@@ -93,6 +93,11 @@ def _mm(x):
     return round(x * 1000, 6) + 0.0
 
 
+def _check_size(entry, path):
+    if entry.file_size > MAX_DATABASE or entry.file_size > 50e6 and entry.file_size > MAX_RATIO * entry.compress_size:
+        raise ValueError(f"the design database in {path.name} is too large")
+
+
 @contextlib.contextmanager
 def _database(path):
     p = Path(path).expanduser()
@@ -104,9 +109,7 @@ def _database(path):
         with zipfile.ZipFile(p) as z:
             if "workspace" not in z.namelist():
                 raise ValueError(f"{p.name} does not contain a design database (workspace)")
-            w = z.getinfo("workspace")
-            if w.file_size > MAX_DATABASE or w.file_size > 50e6 and w.file_size > MAX_RATIO * w.compress_size:
-                raise ValueError(f"the design database in {p.name} is too large")
+            _check_size(z.getinfo("workspace"), p)
             z.extract("workspace", d)
         c = sqlite3.connect((Path(d) / "workspace").as_uri() + "?mode=ro&immutable=1", uri=True)
         c.execute("pragma trusted_schema=off")  # the file can come from anyone
@@ -132,6 +135,12 @@ class Design:
                 for i, t, p in q("select HistoryTreeNodeID,HistoryTreeNodeType,Properties from HistoryTreeNodes"):
                     p = _bytes(p)
                     self.nodes[i] = (t, json.loads(p) if p[:1] == b"{" else msgpack(p)[0])
+            self.failed = set()  # steps whose last rebuild ended with an error code
+            if has("PersistedCalls"):
+                for key, data in q("select CallKey,substr(CallData,1,16) from PersistedCalls"):
+                    key, code = msgpack(_bytes(key))[0], _bytes(data)
+                    if isinstance(key, list) and key and code[:1] and 0x90 < code[0] < 0xA0 and msgpack(code[1:])[0]:
+                        self.failed.add(key[0])
             self.sketches = {}
             if has("SketchControllers"):
                 for r in q("select SketchID,Name,IsHidden,PlaneCenterX,PlaneCenterY,PlaneCenterZ,PlaneNormX,PlaneNormY,"
@@ -169,6 +178,11 @@ class Design:
         except (TypeError, ValueError):
             return None
 
+    def parameter_ids(self, i):
+        v = self.nodes[i][1]
+        ids = v.get("parameters") or [] if isinstance(v, dict) else next((x for x in v if isinstance(x, list)), [])
+        return [int(x) for x in ids]
+
     def step(self, i):
         node = self.nodes.get(i)
         if not node or node[0] != 2:
@@ -199,6 +213,10 @@ class Design:
                 ids = next((x for x in (v.values() if isinstance(v, dict) else v) if isinstance(x, list)), [])
                 break
         return [s for s in (self.step(int(i)) for i in ids) if s]
+
+    def failed_steps(self):
+        """Names of steps that Shapr3D could not rebuild. Sketches that lost their plane are not marked in the file, only in the app."""
+        return [s["name"] for s in self.history() if s["id"] in self.failed]
 
     def _hide_by_folder(self):
         """A hidden folder hides everything inside; the sketch itself does not say so."""
@@ -395,6 +413,74 @@ def overview(d, title=None, max_steps=150, max_items=200):
     if d.drawings:
         out += ["", "DRAWINGS: " + ", ".join(v or "(untitled)" for v in d.drawings)]
     return "\n".join(out)
+
+
+def _encode_quantity(unit, si):
+    return bytes([0x91, 0x91, 0x92, 12, 0x92, 0x92, unit[0], unit[1], 0xCB]) + struct.pack(">d", si)
+
+
+def change_parameters(source, target, changes):
+    """Write a copy of a design with other dimensions in its history steps.
+
+    changes: [{"step": id or name, "parameter": name, "value": number in mm or degrees}]. Shapr3D keeps the finished shapes in the file; without
+    the cached results (PersistedCalls) of a step it rebuilds that step when the copy is opened. Only the first changed step and those after it are
+    rebuilt, so older steps stay exactly as they were. The source file is never modified. Returns (changes done, rebuilt steps).
+    """
+    d = Design(source)
+    if (d.schema or 0) < NAMED_PARAMETERS_SINCE:
+        raise ValueError("this design was saved by an old version of Shapr3D; open it in the app and export it again first")
+    steps, done, blobs = d.history(), [], {}
+    for c in changes:
+        wanted, name, number = str(c["step"]).strip(), str(c["parameter"]).strip(), float(c["value"])
+        if not math.isfinite(number):
+            raise ValueError("the value has to be a finite number")
+        hits = [s for s in steps if str(s["id"]) == wanted] or [s for s in steps if (s["name"] or "").lower() == wanted.lower()]
+        if len(hits) != 1:
+            raise ValueError(f'step "{wanted}": ' + ("there are several steps of this name, use the id" if hits else
+                             "not found in the history (ids change when a design is opened as a new project, so read it again)"))
+        s = hits[0]
+        numeric = [p for p in s["parameters"] if "mm" in p or "deg" in p]
+        k = next((i for i, p in enumerate(s["parameters"]) if p in numeric and p["name"].lower() == name.lower()), None)
+        if k is None:
+            raise ValueError(f'step "{s["name"]}" has no dimension "{name}"; it has: {", ".join(p["name"] for p in numeric) or "none"}')
+        p, node = s["parameters"][k], d.parameter_ids(s["id"])[k]
+        unit = d.nodes[node][1][0][0][1][0]
+        blobs[node] = (unit, number / 1000 if "mm" in p else math.radians(number))
+        done.append({"step": s["name"], "id": s["id"], "position": steps.index(s), "parameter": p["name"], "unit": "mm" if "mm" in p else "°",
+                     "before": p.get("mm", p.get("deg")), "after": number})
+    first = min(i for i, s in enumerate(steps) if s["id"] in {x["id"] for x in done})
+    rebuilt = steps[first:]
+    rebuilt_ids = {s["id"] for s in rebuilt}
+    target = Path(target)
+    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-") as t:
+        with zipfile.ZipFile(Path(source).expanduser()) as z:
+            names = [n for n in z.namelist() if not n.endswith("/")]
+            if any(n.startswith("/") or ".." in Path(n).parts for n in names):
+                raise ValueError("unexpected file names in the design")
+            for n in names:
+                _check_size(z.getinfo(n), Path(source))
+            if sum(z.getinfo(n).file_size for n in names) > 2 * MAX_DATABASE or len(names) > 10000:
+                raise ValueError("the design is too large")
+            z.extractall(t, names)
+        c = sqlite3.connect(Path(t) / "workspace")
+        try:
+            c.execute("pragma trusted_schema=off")
+            for node, (unit, si) in blobs.items():
+                old = _bytes(c.execute("select Properties from HistoryTreeNodes where HistoryTreeNodeID=?", (node,)).fetchone()[0])
+                if old != _encode_quantity(unit, msgpack(old)[0][0][0][1][1]):  # never write what we do not fully understand
+                    raise ValueError("this dimension is stored in an unknown way (it may depend on a variable), so it is left alone")
+                c.execute("update HistoryTreeNodes set Properties=? where HistoryTreeNodeID=?", (_encode_quantity(unit, si), node))
+            for row, key in c.execute("select RowID,CallKey from PersistedCalls").fetchall():
+                if msgpack(_bytes(key))[0][0] in rebuilt_ids:  # the key starts with the id of the step
+                    c.execute("delete from PersistedCalls where RowID=?", (row,))
+            c.commit()
+            c.execute("pragma wal_checkpoint(truncate)")
+        finally:
+            c.close()
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+            for n in names:
+                z.write(Path(t) / n, n)
+    return done, rebuilt
 
 
 def details(d, item):

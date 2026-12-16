@@ -25,8 +25,8 @@ OPENABLE = {".shapr", ".step", ".stp", ".iges", ".igs", ".stl", ".3mf", ".x_t", 
 EXPORTS = {"step": ".step", "shapr": ".shapr", "stl": ".stl", "3mf": ".3mf", "iges": ".igs", "parasolid": ".x_t", "obj": ".obj",
            "glb": ".glb", "usdz": ".usdz", "svg": ".svg", "pdf": ".pdf"}  # JT is missing on purpose: Enterprise plan only
 PAGES = {"accessibility": "Privacy_Accessibility", "screen_recording": "Privacy_ScreenCapture"}
-PERMISSION_HELP = ("In System Settings > Privacy & Security, turn on \"Bridge Helper for Shapr3D\" under Accessibility (needed for import and export) and "
-                   "under Screen Recording (needed only for screenshots). If it is not listed, add it with + from the Applications folder in "
+PERMISSION_HELP = ("In System Settings > Privacy & Security, turn on \"Bridge Helper for Shapr3D\" under Accessibility (on macOS 27: Device Control and "
+                   "Data Access; needed for import and export) and under Screen Recording (needed only for screenshots). If it is not listed, add it with + from the Applications folder in "
                    "your home folder. If it is listed and on but still refused, remove it with - and add it again.")
 
 
@@ -90,7 +90,12 @@ def _run_helper(request, limit=60):
         except subprocess.TimeoutExpired:
             raise BridgeError(f"the helper did not answer in {limit} s") from None
         except subprocess.CalledProcessError as e:
-            raise BridgeError(f"the helper cannot be started: {e.stderr.strip()}") from None
+            # `open -W` also fails when the helper is done before `open` starts to wait for it; then the result is there
+            end = time.time() + 5
+            while not result.exists() and "block on applications" in e.stderr and time.time() < end:
+                time.sleep(0.1)
+            if not result.exists():
+                raise BridgeError(f"the helper cannot be started: {e.stderr.strip()}") from None
         if not result.exists():
             raise BridgeError("the helper returned nothing")
         return json.loads(result.read_text(encoding="utf-8"))
@@ -297,7 +302,8 @@ def export(fmt, output, overwrite=False, timeout=120):
     if not s["project_open"] and not _wait_for_project(3):
         raise BridgeError("no project is open in Shapr3D, there is nothing to export")
     step("menu", action=f"export_{fmt}")
-    end = time.time() + 60  # large projects take a while to prepare
+    started, again = time.time(), False
+    end = started + 60  # large projects take a while to prepare
     while (kind := step("wait_dialog", timeout=3.0)["dialog"]) != "save_panel":
         if kind:
             message, buttons = _dialog_text()
@@ -308,6 +314,9 @@ def export(fmt, output, overwrite=False, timeout=120):
                 except BridgeError:
                     closed = False
             raise BridgeError(f"the export is not possible, Shapr3D says: {message}" + ("" if closed else " Close the dialog in the app."))
+        if not again and time.time() > started + 25:  # rarely Shapr3D ignores the command right after a project was opened
+            step("menu", action=f"export_{fmt}")
+            again = True
         if time.time() > end:
             raise BridgeError("the save panel did not open in 60 s; look at a screenshot")
     token = f"shapr3d-bridge-{uuid.uuid4().hex[:10]}"
@@ -316,6 +325,8 @@ def export(fmt, output, overwrite=False, timeout=120):
     except BridgeError:
         step("cancel_save")
         raise
+    if again and step("wait_dialog", timeout=3.0)["dialog"] == "save_panel":  # it was only slow and now asks a second time
+        step("cancel_save")
     found, denied = _find_saved(token, timeout)
     if not found:
         hint = (f" The agent is not allowed to read {', '.join(sorted(denied))}: allow it in System Settings > Privacy & Security > Files and Folders."
@@ -331,6 +342,36 @@ def export(fmt, output, overwrite=False, timeout=120):
 
 def screenshot(path):
     return step("screenshot", path=str(Path(path).expanduser().resolve()))
+
+
+def history_marks(picture):
+    """Count the red marks of failed history steps in a picture of the window.
+
+    The History button carries one even when its panel is closed or the failed step is scrolled away; neither the exported file nor the labels
+    say it reliably. The mark is a compact red spot of about 12 points in the right half of the window.
+    """
+    from PIL import Image
+    with Image.open(picture) as i:
+        image = i.convert("RGB")
+    width, height = image.size
+    pixels, left = image.tobytes(), width // 2
+    red = set()
+    for y in range(height):
+        row = pixels[(y * width + left) * 3:(y + 1) * width * 3]
+        red.update((x, y) for x in range(width - left) if row[3 * x] > 170 and row[3 * x] - row[3 * x + 1] > 90 and row[3 * x] - row[3 * x + 2] > 90)
+    count = 0
+    while red:
+        todo, spot = [red.pop()], []
+        while todo:
+            x, y = todo.pop()
+            spot.append((x, y))
+            for n in ((x + i, y + j) for i in (-1, 0, 1) for j in (-1, 0, 1)):
+                if n in red:
+                    red.remove(n)
+                    todo.append(n)
+        w, h = (max(p[k] for p in spot) - min(p[k] for p in spot) + 1 for k in (0, 1))
+        count += 10 <= w <= 16 and 10 <= h <= 16 and abs(w - h) <= 2 and 0.5 < len(spot) / (w * h) < 0.9
+    return count
 
 
 def labels():
