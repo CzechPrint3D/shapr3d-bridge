@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="shapr3d-bridge: connect your AI agent to Shapr3D on macOS" width="100%">
+  <img src="docs/images/banner.png" alt="shapr3d-bridge: connect your AI agent to Shapr3D on macOS and Windows" width="100%">
 </p>
 
 <p align="center">
@@ -26,15 +26,16 @@ Works with Claude, Codex, Cursor, VS Code, OpenCode and every other agent that s
 
 ## Quick start
 
-You need a Mac with macOS 14 or newer, Shapr3D, and [uv](https://docs.astral.sh/uv/) (`brew install uv`).
+You need [Shapr3D](https://www.shapr3d.com) on a Mac (macOS 14 or newer) or on Windows 11, and [uv](https://docs.astral.sh/uv/): `brew install uv` on a Mac,
+`winget install astral-sh.uv` and `winget install Git.Git` on Windows.
 
 **1. Install**
 
 ```sh
-uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.2.1
+uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.0
 ```
 
-**2. Allow the helper app.** The setup opens the right pages and waits for you.
+**2. Set it up.** On a Mac this opens the right pages of System Settings and waits until you allow the helper app. On Windows nothing has to be allowed.
 
 ```sh
 shapr3d-bridge setup
@@ -48,12 +49,14 @@ shapr3d-bridge add claude-code
 
 Start a new session and ask: *"What is open in Shapr3D?"*
 
+Something does not work? `shapr3d-bridge doctor` checks everything and says what to do. New version? `shapr3d-bridge update`.
+
 ## What you get
 
 | | What your agent can do |
 |---|---|
 | **Read** | History steps with their dimensions, sketches, folders and drawings, from the open project or a `.shapr` file |
-| **Change dimensions** | New values for existing history steps. Shapr3D rebuilds the model and the history stays editable |
+| **Change dimensions** | New values for existing history steps and variables. Shapr3D rebuilds the model and the history stays editable |
 | **Model** | New and changed parts, measured and checked, with a preview before you open them |
 | **Work with the app** | Open, export to 11 formats, screenshot, undo, views |
 

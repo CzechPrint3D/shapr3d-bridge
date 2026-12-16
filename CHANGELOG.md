@@ -1,5 +1,30 @@
 # Changes
 
+## 0.3.0
+
+**Windows.** The agent can control Shapr3D on Windows 11 too: open, export, screenshot, menus and changed dimensions. No permissions and no administrator rights are needed.
+See [On Windows](docs/guide.md#on-windows).
+
+New:
+
+- `shapr3d-bridge doctor` checks everything and says what to do, `shapr3d-bridge update` installs the newest version.
+- Variables and calculated values are shown, and a variable can get another value.
+- Several agents can use the bridge at the same time, they take turns in the Shapr3D window.
+- The agent gets a list of the projects it made, so it can tell you which ones are no longer needed.
+- A note when Shapr3D or its file format is newer than the tested one.
+- A clear message on Windows computers that forbid PowerShell scripts.
+
+Fixed:
+
+- STL and 3MF from projects in inches, centimetres or other units had the wrong size (an inch project came out 25.4 times too small). STL is now always saved in mm.
+- Sketches that lost their plane were not reported in windows wider than about 2000 points. Now they are, and if the picture cannot tell, the agent says so.
+- Names with a dot were cut off in the changed copy ("part 1.2" became "part 1"), very long names failed.
+- An unfinished tool in Shapr3D, such as an extrusion with a new length that is not confirmed yet, was confirmed or thrown away when the agent opened a file. Now the agent
+  touches nothing and asks you to finish it. The same with an unfinished sketch line, where it waited up to 90 seconds for nothing.
+- Values of more than 100 m or 360° are refused. The agent is told when the sign changed, or when the step is suppressed.
+
+The macOS helper app is the same as before, so its permissions stay valid.
+
 ## 0.2.1
 
 - New page about [local AI and local agents](docs/local-ai.md), with a tested setup and results.

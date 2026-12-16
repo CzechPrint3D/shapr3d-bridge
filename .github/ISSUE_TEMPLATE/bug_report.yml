@@ -22,8 +22,8 @@ body:
   - type: input
     id: system
     attributes:
-      label: macOS version and Mac
-      placeholder: macOS 15.6, Intel
+      label: Computer and system
+      placeholder: macOS 15.6 on an Intel Mac, or Windows 11
     validations:
       required: true
   - type: input

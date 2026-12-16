@@ -23,6 +23,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLES = Path("/Applications/Shapr3D.app/Contents/Resources")  # designs that come with the app; they are not part of this repository
+if sys.platform == "win32":  # the Store app keeps them in its install folder
+    found = subprocess.run(["powershell.exe", "-NoProfile", "-Command", "(Get-AppxPackage -Name Shapr3D.Shapr3D).InstallLocation"],
+                           capture_output=True, text=True).stdout.strip()
+    SAMPLES = Path(found) / "Assets" if found else Path("missing")
 ap = argparse.ArgumentParser()
 ap.add_argument("--live", action="store_true")
 ap.add_argument("--command")
@@ -89,8 +93,9 @@ def hostile_design(path):
         z.write(db, "workspace")
 
 
-def design_with_history(path, extra=None):
-    """A small design in the current format: extrusion of 50 mm, then a fillet of 5 mm; the app's cached result of each step is there too."""
+def design_with_history(path, extra=None, variable=False):
+    """A small design in the current format: extrusion of 50 mm, then a fillet of 5 mm; the app's cached result of each step is there too.
+    With a variable the extrusion is calculated: width + 5 mm."""
     names = json.loads((ROOT / "src/shapr3d_bridge/data/operation_parameters.json").read_text(encoding="utf-8"))
     def array(*items): return bytes([0x90 + len(items)]) + b"".join(items)
     def word(x): return bytes([0xA0 + len(x)]) + x.encode()
@@ -100,12 +105,21 @@ def design_with_history(path, extra=None):
     c.execute("insert into Settings values('SchemaVersion',343000)")
     c.execute("create table HistoryTreeNodes(HistoryTreeNodeID integer primary key,HistoryTreeNodeType,Properties)")
     c.execute("create table PersistedCalls(RowID integer primary key,CallKey,CallData)")
-    c.execute("insert into HistoryTreeNodes values(1,0,?)", (array(word("<root>"), array(b"\x02", b"\x03")),))
+    c.execute("insert into HistoryTreeNodes values(1,0,?)", (array(word("<root>"), array(*([b"\x04"] if variable else []), b"\x02", b"\x03")),))
     for step, name, operation, parameter, size in ((2, "Base", "Extrude", "length", 50), (3, "Round", "Fillet", "radius", 5)):
         k = next(i for i, p in enumerate(names[operation]) if (p.get("label") or p.get("name")) == parameter)
         ids = [bytes([step * 20 + i]) for i in range(k + 1)]
         c.execute("insert into HistoryTreeNodes values(?,2,?)", (step, array(b"\x01", b"\x01", word(name), word(operation), array(*ids))))
-        c.execute("insert into HistoryTreeNodes values(?,3,?)", (step * 20 + k, mm(size)))
+        if variable and step == 2:  # nodes 101 and up: the operator +, the variable, and 5 with the unit mm
+            option = lambda code: array(array(array(b"\x02", bytes([code]))))  # noqa: E731
+            number = array(array(array(b"\x0c", array(array(b"\x00", b"\x00"), b"\xcb" + struct.pack(">d", 5)))))
+            call = lambda name, *nodes: array(b"\x01", b"\x01", word(""), word(name), array(*(bytes([n]) for n in nodes)))  # noqa: E731
+            c.executemany("insert into HistoryTreeNodes values(?,?,?)", [
+                (4, 4, array(word("width"), b"\x01", b"\x64")), (100, 3, mm(50)), (101, 3, option(0)), (102, 5, array(word("width"))),
+                (103, 2, call("ApplyUnit", 104, 105)), (104, 3, number), (105, 3, option(0)),
+                (step * 20 + k, 2, call("ArithmeticBinaryOperation", 101, 102, 103))])
+        else:
+            c.execute("insert into HistoryTreeNodes values(?,3,?)", (step * 20 + k, mm(size)))
         c.execute("insert into PersistedCalls(CallKey,CallData) values(?,?)", (array(bytes([step]), array(b"\x00")), array(b"\x00" if step == 2 else b"\x07")))
     c.commit()
     c.close()
@@ -155,11 +169,82 @@ def check_history_changes(d, samples):
         check("only one value of a real design differs", sum(x != y for m, n in zip(a, b) for x, y in zip(m["parameters"], n["parameters"])) == 1)
 
 
-def check_focus():
+def check_scales(d):
+    """The red mark of the History panel is found at every display scale, and a picture too small to tell says so (None, not 0)."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from shapr3d_bridge import app
+    from PIL import Image, ImageDraw
+    def window(scale, mark=True, windows=False, size=(1400, 900)):  # a dark window in points, drawn at the given scale, a mark on the right
+        w, h = int(size[0] * scale), int(size[1] * scale)
+        i = Image.new("RGB", (w, h), (30, 30, 32))
+        g = ImageDraw.Draw(i)
+        g.line([(0, h * 0.8), (w * 0.9, h * 0.3)], fill=(200, 40, 40), width=max(1, int(scale)))  # the red X axis is a line, not a mark
+        g.ellipse([w * 0.8, h * 0.1, w * 0.8 + 5 * scale, h * 0.1 + 4 * scale], fill=(255, 69, 58))  # the small dot of the History button
+        x, y = w * 0.9, h * 0.2
+        if mark and windows:  # the light red triangle next to a step, 12 x 10 points
+            g.polygon([(x - 6 * scale, y + 5 * scale), (x + 6 * scale, y + 5 * scale), (x, y - 5 * scale)], fill=(255, 153, 164))
+        elif mark:  # the red mark of the History button on the Mac, 12 points
+            g.ellipse([x - 6 * scale, y - 6 * scale, x + 6 * scale, y + 6 * scale], fill=(230, 50, 45))
+        return i
+    for system in ("Mac", "Windows"):
+        for scale in (1.0, 1.25, 1.5, 2.0, 3.0):
+            for mark in (True, False):
+                p = d / f"scale-{system}-{scale}-{mark}.png"
+                window(scale, mark, system == "Windows").save(p)
+                n = app.history_marks(p, scale, windows=system == "Windows")
+                check(f"history mark ({system}) at {int(scale * 100)} % {'found' if mark else 'not invented'}", n == int(mark), n)
+    with Image.open(ROOT / "tests/data/history_mark_windows_150.png") as real:  # a real triangle of Shapr3D on Windows, taken at 150 %
+        for scale in (1.0, 1.25, 1.5, 2.0, 3.0):
+            i = window(scale, mark=False)
+            piece = real.convert("RGB").resize((round(real.width * scale / 1.5), round(real.height * scale / 1.5)), Image.LANCZOS)
+            i.paste(piece, (int(i.width * 0.85), int(i.height * 0.4)))
+            i.save(d / "real.png")
+            n = app.history_marks(d / "real.png", scale, windows=True)
+            check(f"real Windows mark at {int(scale * 100)} % found", n == 1, n)
+    big = d / "scale-big.png"
+    window(2.0).save(big)
+    with Image.open(big) as i:  # the 1600 px picture of a window 2800 points wide: the mark has 7 px, too small to tell
+        i.resize((1600, int(i.height * 1600 / i.width))).save(d / "scale-small.png")
+    check("a picture too small for the mark says so", app.history_marks(d / "scale-small.png", 1600 / 2800, windows=True) is None
+          and app.history_marks(d / "scale-small.png", 1600 / 5120, windows=False) is None)
+
+
+def check_window_sizes(d):
+    """The red mark of a failed step has to be found at every window width and display scale; if that is impossible, the answer is None, never 0."""
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        print("skip   window sizes (no Pillow)")
+        return
+    sys.path.insert(0, str(ROOT / "src"))
+    from shapr3d_bridge import app
+    wrong = []
+    for width, height in ((760, 1400), (1024, 700), (1280, 720), (1512, 870), (1728, 1080), (1920, 1080), (2056, 1290), (2560, 1080), (2560, 1440), (3008, 1692),
+                          (3200, 900), (3440, 1440), (5120, 1440)):
+        for background in ((236, 236, 236), (30, 30, 32)):
+            for marked in (True, False):
+                z, x, y = 2, (width - 320) * 2, 300 * 2  # drawn at double size, then scaled the way a picture of the window is
+                i = Image.new("RGB", (width * z, height * z), background)
+                draw = ImageDraw.Draw(i)
+                draw.line((0, height, width * z, height + 300), fill=(220, 80, 80), width=z)  # the red axis of the model space
+                if marked:
+                    draw.ellipse((x, y, x + 12 * z, y + 12 * z), fill=(229, 72, 61))
+                    draw.rectangle((x + 5.3 * z, y + 2.6 * z, x + 6.7 * z, y + 7 * z), fill="white")
+                    draw.rectangle((x + 5.3 * z, y + 8 * z, x + 6.7 * z, y + 9.4 * z), fill="white")
+                scale = min(1, 1600 / width)
+                i.resize((round(width * scale), round(height * scale)), Image.LANCZOS).save(d / "window.png")
+                found = app.history_marks(d / "window.png", scale, windows=False)
+                if found != (None if 12 * scale < 6 else int(marked)):
+                    wrong.append((width, height, background[0], marked, found))
+    check("red marks at 13 window sizes, light and dark", not wrong, wrong)
+    check("an unknown scale is not taken for `no marks`", app.history_marks(d / "window.png", None) is None)
+
+
+def check_focus(d):
     """An export is tried again while another app keeps the focus, other menu items are not."""
     sys.path.insert(0, str(ROOT / "src"))
     from shapr3d_bridge import app
-    original, sleep, calls = app._run_helper, app.time.sleep, []
+    original, sleep, sketching, calls = app._run_helper, app.time.sleep, app._sketching, []
     def helper(refusals):
         def run(step):
             calls.append(step)
@@ -167,6 +252,7 @@ def check_focus():
         return run
     try:
         app.time.sleep = lambda seconds: None
+        app._sketching = lambda: False
         app._run_helper = helper(3)
         app._press_export("step")
         check("an export waits for the focus", len(calls) == 4, calls)
@@ -178,8 +264,127 @@ def check_focus():
                 check(name, False)
             except app.BridgeError as e:
                 check(name, len(calls) == 1 if "undo" in name else len(calls) == 4 and "focus" in str(e), (len(calls), e))
+        if app.MAC:
+            calls.clear()
+            app._sketching = lambda: True
+            try:
+                app._press_export("step")
+                check("an unfinished sketch is named as the reason", False)
+            except app.BridgeError as e:
+                check("an unfinished sketch is named as the reason", e.code == "unfinished" and "Esc" in str(e) and len(calls) == 3, (len(calls), e))
+        if app.WINDOWS or app.MAC and app.HELPER.exists():
+            state = {"running": True, "accessibility": True, "project_open": True, "windows": ["bridge-test"], "dialog": "", "tool_in_use": True}
+            app._run_helper = lambda step: calls.append(step["op"]) or {"steps": [["Cancel", "Done"] if step["op"] == "labels" else state]}
+            part = d / "part.step"
+            part.write_text("only its name matters here")
+            for name, action in {"export": lambda: app.export("step", "none.step"), "open": lambda: app.open_file(part),
+                                 "close": lambda: app.menu(action="close_project")}.items():
+                calls.clear()
+                try:
+                    action()
+                    check(f"{name}: an unfinished tool is left alone", False)
+                except app.BridgeError as e:
+                    check(f"{name}: an unfinished tool is left alone", e.code == "unfinished" and "Esc" in str(e) and set(calls) <= {"status", "tool_in_use", "labels"}, (calls, e))
     finally:
-        app._run_helper, app.time.sleep = original, sleep
+        app._run_helper, app.time.sleep, app._sketching = original, sleep, sketching
+
+
+def check_blocked_scripts():
+    """Windows where PowerShell may not run scripts: the user gets a reason, not the output of PowerShell. Simulated in single processes, no setting changes."""
+    if sys.platform != "win32":
+        return
+    from shapr3d_bridge import app
+    run = app.subprocess.run
+    def restricted(command, **k):  # the language mode that company policies (AppLocker, App Control) force
+        script, todo, result = (command[command.index(x) + 1] for x in ("-File", "-In", "-Out"))
+        return run([*command[:command.index("-File")], "-Command",
+                    f"$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; & '{script}' -In '{todo}' -Out '{result}'"], **k)
+    def forbidden(command, **k):
+        raise PermissionError(13, "Access is denied")
+    ways = {"restricted PowerShell": restricted, "scripts switched off": lambda command, **k: run(["Restricted" if x == "Bypass" else x for x in command], **k),
+            "PowerShell forbidden": forbidden}
+    try:
+        for name, way in ways.items():
+            app.subprocess.run = way
+            try:
+                app.step("status")
+                check(f"{name}: explained", False)
+            except app.BridgeError as e:
+                check(f"{name}: explained", e.code == "scripts_blocked" and "company policy" in str(e) and "Add-Type" not in str(e), e)
+    finally:
+        app.subprocess.run = run
+
+
+def check_details(d):
+    """Names, units, variables, the lock and the version note; without the app."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from shapr3d_bridge import app, server, shapr_file, units
+    names = {"part 1.2": "part 1.2 changed.shapr", "díl č. 5.shapr (1)": "díl č. 5 changed.shapr", "a/b: c?.step": "a_b_ c_ changed.shapr",
+             "x changed 9.shapr": "x changed 10.shapr", "Box (2)": "Box (2) changed.shapr", "...": "project changed.shapr"}
+    wrong = {k: server.copy_name(server.project_title(k)) for k, v in names.items() if server.copy_name(server.project_title(k)) != v}
+    check("project names keep their dots and are valid everywhere", not wrong, wrong)
+    check("accents spelled in two ways are the same name", server.project_title("di\u0301l.shapr") == "d\u00edl" and app._composed({"a": ["e\u030c"]}) == {"a": ["\u011b"]})
+    check("a very long name still fits", len(server.copy_name("ž" * 400).encode()) < 200)
+
+    corners = ((0, 0, 0), (1, 0, 0), (0, 2, 0))
+    binary = b"x" * 80 + struct.pack("<I", 1) + struct.pack("<12fH", 0, 0, 1, *(c for p in corners for c in p), 7)
+    (d / "binary.stl").write_bytes(binary)
+    units.scale_stl(d / "binary.stl", 25.4)
+    new = struct.unpack("<12fH", (d / "binary.stl").read_bytes()[84:])
+    check("a binary STL in inches is converted to mm", abs(new[6] - 25.4) < 1e-4 and abs(new[10] - 50.8) < 1e-4 and new[2] == 1 and new[12] == 7, new)
+    (d / "text.stl").write_text("solid a\n facet normal 0 0 1\n outer loop\n" + "".join(f"  vertex {x} {y} {z}\n" for x, y, z in corners) + " endloop\n endfacet\nendsolid a\n")
+    units.scale_stl(d / "text.stl", 10)
+    check("a text STL too", "vertex 10 0 0" in (d / "text.stl").read_text() and "normal 0 0 1" in (d / "text.stl").read_text(), (d / "text.stl").read_text())
+    for unit in ("inch", "millimeter"):
+        with zipfile.ZipFile(d / f"{unit}.3mf", "w") as z:
+            z.writestr("3D/3dmodel.model", f'<?xml version="1.0"?><model unit="{unit}" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"/>')
+    check("the unit of a 3MF is read", (units.of_3mf(d / "inch.3mf"), units.of_3mf(d / "millimeter.3mf")) == ("inch", "millimeter"))
+
+    design_with_history(d / "formula.shapr", variable=True)
+    design = shapr_file.Design(d / "formula.shapr")
+    shown = shapr_file.overview(design)
+    check("variables and calculated values are shown", "width=50 mm" in shown and "length = width + 5 mm (calculated)" in shown, shown)
+    try:
+        shapr_file.change_parameters(d / "formula.shapr", d / "f.shapr", [{"step": "Base", "parameter": "length", "value": 70}])
+        check("a calculated value is not overwritten", False)
+    except ValueError as e:
+        check("a calculated value is not overwritten", "width + 5 mm" in str(e), e)
+    done, rebuilt = shapr_file.change_parameters(d / "formula.shapr", d / "f.shapr", [{"step": "width", "parameter": "value", "value": 60}])
+    check("a variable gets another value", shapr_file.Design(d / "f.shapr").variables()[0]["mm"] == 60 and len(rebuilt) == 2 and done[0]["variable"], (done, rebuilt))
+    for value in (1e6, -2e5):
+        try:
+            shapr_file.change_parameters(d / "formula.shapr", d / "f.shapr", [{"step": "Round", "parameter": "radius", "value": value}])
+            check(f"{value:g} mm is refused", False)
+        except ValueError as e:
+            check(f"{value:g} mm is refused", "out of range" in str(e), e)
+    check("a newer Shapr3D is noticed", app.newer_than_tested("99.1.0") and not app.newer_than_tested("26.1") and not app.newer_than_tested("not installed"))
+
+    original, run, calls = server.newest_release, server.subprocess.run, []
+    try:
+        server.subprocess.run = lambda command, **k: calls.append(command) or subprocess.CompletedProcess(command, 0)
+        server.newest_release = lambda: server.__version__
+        check("update: nothing to do when it is the newest", server.update() == 0 and not calls, calls)
+        server.newest_release = lambda: "99.0.0"
+        server.update()
+        check("update: installs the newest release, on Windows it only shows the command",
+              not calls if app.WINDOWS or not shutil.which("uv") else calls[0][-1].endswith("/shapr3d-bridge@v99.0.0"), calls)
+        def unreachable(): raise OSError("no network")
+        server.newest_release = unreachable
+        check("update: says when GitHub cannot be reached", server.update() == 1)
+    finally:
+        server.newest_release, server.subprocess.run = original, run
+
+    if app.MAC or app.WINDOWS:
+        code = "import sys, time\nfrom shapr3d_bridge import app\nwith app.exclusive():\n    print('in', flush=True)\n    time.sleep(3)\n"
+        other = subprocess.Popen([sys.executable, "-B", "-c", code], stdout=subprocess.PIPE, text=True, env=ENV)
+        other.stdout.readline()
+        try:
+            with app.exclusive(0.5):
+                check("two agents do not work at the same time", False)
+        except app.BridgeError as e:
+            check("two agents do not work at the same time", e.code == "busy", e)
+        with app.exclusive(20):
+            check("the second one gets its turn", other.wait(5) == 0)
 
 
 s = Server()
@@ -213,7 +418,7 @@ with tempfile.TemporaryDirectory() as d:
         check("sketches in a hidden folder are hidden", not e and t.split("SKETCHES")[1].count("(hidden)") == 9, t)
         check("details of a missing item", s.call("shapr3d_design_details", file=org, item="xyz")[0])
     else:
-        print("skip   reading designs (no samples, Shapr3D is not in /Applications)")
+        print("skip   reading designs (no samples, Shapr3D is not installed)")
     (d / "broken.shapr").write_text("nothing")
     check("broken .shapr", s.call("shapr3d_read_design", file=str(d / "broken.shapr"))[0])
     check("missing file", s.call("shapr3d_read_design", file=str(d / "none.shapr"))[0])
@@ -223,7 +428,11 @@ with tempfile.TemporaryDirectory() as d:
     check("names cannot imitate our output", not e and "Extrusion" in t and "\x1b" not in t and not any(x.startswith("999") for x in t.splitlines()), t)
     if not opt.command:
         check_history_changes(d, samples)
-        check_focus()
+        check_focus(d)
+        check_blocked_scripts()
+        check_details(d)
+        check_scales(d)
+        check_window_sizes(d)
     evil = d / "evil"  # an agent often works in a folder it does not control
     evil.mkdir()
     for module in ("numpy", "build123d", "json", "trimesh"):
@@ -326,6 +535,20 @@ with tempfile.TemporaryDirectory() as d:
         s.call("shapr3d_open", file=str(d / f"{name[:-5]}-sketch.shapr"))
         e, t, _ = s.call("shapr3d_change_dimensions", changes=[{"step": "Extrusion 01", "parameter": "startOffset", "value": 10}])
         check("history: a value without any effect is reported", not e and "did not change" in t, t)
+        check("the projects of this session are listed", "Projects made in Shapr3D by this session" in t and t.count("changed") > 2, t)
+        dotted = d / f"{name[:-5]} díl 1.2 č. 5.shapr"
+        shutil.copy(samples["stackable_organizer.shapr"], dotted)
+        s.call("shapr3d_open", file=str(dotted))
+        e, t, _ = s.call("shapr3d_change_dimensions", changes=[{"step": "Extrusion 01", "parameter": "length", "value": -40}])
+        check("a name with dots and accents survives, the other sign is pointed out", not e and "díl 1.2 č. 5 changed.shapr" in t and "other sign" in t, t)
+        s.call("shapr3d_open", file=str(dotted))
+        try:  # new projects take over the last unit, so it is set back whatever happens
+            s.call("shapr3d_menu", action="view", path=["View", "Units", "Inch"])
+            for f in ("stl", "3mf"):
+                e, t, _ = s.call("shapr3d_export", format=f, output=str(d / f"inch-project.{f}"))
+                check(f"{f} from a project in inches has the right size", not e and "200.0" in t and "150.0" in t and "inch" in t, t)
+        finally:
+            check("and back to millimetres", not s.call("shapr3d_menu", action="view", path=["View", "Units", "Millimeter"])[0])
         check("history: an unknown step is explained", s.call("shapr3d_change_dimensions", changes=[{"step": "No", "parameter": "x", "value": 1}])[0])
 
 s.p.stdin.close()

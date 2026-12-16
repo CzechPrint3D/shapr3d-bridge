@@ -59,7 +59,7 @@ Smaller models and slower graphics cards have not been tested. [Tell us](https:/
 
 ## Good to know
 
-- The bridge and the agent run on the Mac with Shapr3D. The model can run on another computer.
+- The bridge and the agent run on the computer with Shapr3D. The model can run on another one.
 - Give one task at a time, with exact dimensions and the name of the step or body.
 - Look at the measured numbers. A local model makes more mistakes than a large one.
 - Check that your agent has no online model or online tool set up if nothing may leave your network.

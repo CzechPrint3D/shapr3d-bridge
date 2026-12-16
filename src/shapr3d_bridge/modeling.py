@@ -16,6 +16,8 @@ import numpy as np
 from build123d import (Compound, GeomType, Mesher, Shape, Solid, Vector, export_brep, export_step, export_stl, import_brep,
                        import_step)
 
+from . import units
+
 STEP = (".step", ".stp")
 MESH = (".stl", ".3mf", ".obj", ".ply")
 VIEWS = {"iso": (-45, 30), "front": (-90, 0), "back": (90, 0), "right": (0, 0), "left": (180, 0), "top": (-90, 90), "bottom": (-90, -90)}
@@ -140,8 +142,13 @@ def measure(path):
         raise FileNotFoundError(f"file not found: {p}")
     import trimesh
     m = trimesh.load(str(p), force="mesh")
+    unit = units.of_3mf(p) if p.suffix.lower() == ".3mf" else "millimeter"
+    if unit != "millimeter":  # trimesh keeps the numbers of the file
+        m.apply_scale(units.MM[unit])
     out = {"file": str(p), "mesh": True, "triangles": len(m.faces), "watertight": bool(m.is_watertight),
            "volume_mm3": round(float(m.volume), 3) if m.is_watertight else None, "size_mm": [round(float(x), 4) for x in m.extents]}
+    if unit != "millimeter":
+        out["unit_of_file"] = unit
     if p.suffix.lower() == ".obj":
         out["warnings"] = ["OBJ has no units, the numbers are taken as mm; Shapr3D writes OBJ in metres"]
     return out

@@ -19,7 +19,7 @@ Your agent picks these by itself. This page is for the curious and for people wh
 | Tool | What it does |
 |---|---|
 | `shapr3d_create_part` | runs a [build123d](https://build123d.readthedocs.io) script, saves the part and returns its measurements and a preview |
-| `shapr3d_change_dimensions` | gives existing history steps new values in a copy, lets Shapr3D rebuild it and reports size, volume and failed steps |
+| `shapr3d_change_dimensions` | gives existing history steps or variables new values in a copy, lets Shapr3D rebuild it and reports size, volume and failed steps |
 
 A STEP file is always written, plus STL, 3MF or BREP if you ask for it. Existing files are kept unless the agent is told to overwrite them.
 
@@ -34,7 +34,7 @@ result = part - hole
 {"changes": [{"step": "Extrusion 01", "parameter": "length", "value": 60}]}
 ```
 
-Step names or ids and parameter names come from `shapr3d_read_open_project`. Ids change when a design is opened as a new project.
+For a variable: `{"step": "width", "parameter": "value", "value": 60}`. Step names or ids and parameter names come from `shapr3d_read_open_project`. Ids change when a design is opened as a new project.
 
 ## Use the app
 
@@ -45,7 +45,7 @@ Step names or ids and parameter names come from `shapr3d_read_open_project`. Ids
 | `shapr3d_menu` | undo, redo, close the project, anything in the View menu |
 | `shapr3d_setup` | installs the helper app and asks for its permissions |
 
-Shapr3D writes OBJ and GLB in metres.
+Shapr3D writes OBJ and GLB in metres. STL is always saved in mm, also from a project in inches. 3MF keeps the unit of the project and says so in the file.
 
 ## Command line
 
@@ -54,7 +54,9 @@ Shapr3D writes OBJ and GLB in metres.
 | `shapr3d-bridge setup` | install the helper app, allow its permissions |
 | `shapr3d-bridge add NAME` | add the bridge to `claude-code`, `codex` or `opencode` |
 | `shapr3d-bridge config` | settings for all other agents |
-| `shapr3d-bridge status` | what works right now |
+| `shapr3d-bridge doctor` | check everything and say what to do; changes nothing |
+| `shapr3d-bridge update` | install the newest version |
+| `shapr3d-bridge status` | state of Shapr3D and of the helper |
 | `shapr3d-bridge uninstall` | remove the helper app and its permissions |
 
 `SHAPR3D_BRIDGE_MODEL_TIMEOUT` sets how many seconds a modelling script may run (300).

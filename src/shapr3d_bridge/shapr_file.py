@@ -19,6 +19,8 @@ CURVES = {0: "line", 1: "arc", 2: "circle", 3: "spline", 5: "ellipse"}
 MAX_DATABASE = 2 * 1024**3  # bytes; with the ratio below it protects the disk from a file that unpacks to something huge
 MAX_RATIO = 100  # real designs shrink about 4 times
 MAX_LINES = 400  # parameters or curves listed for one item
+OPERATORS = "+-*/"  # position = code in the file
+LARGEST_MM = 100000.0  # 100 m; anything above is a wrong unit or a typing error
 OBJECT = "body or plane"  # the tree does not tell them apart and keeps removed ones
 
 _NUMBERS = {0xCA: ">f", 0xCB: ">d", 0xCC: ">B", 0xCD: ">H", 0xCE: ">I", 0xCF: ">Q",
@@ -200,19 +202,57 @@ class Design:
         out = []
         for n, pid in enumerate(params):
             known = names[n] if n < len(names) else {}
-            h = value(self.nodes.get(int(pid), (None, None))[1])
+            node = self.nodes.get(int(pid), (None, None))
+            formula = self.formula(int(pid)) if node[0] in (2, 5) else None  # a calculation or a variable instead of a number
+            h = {"formula": formula} if formula else value(node[1])
             if "values" in known and "option" in h:
                 h["meaning"] = known["values"].get(str(h["option"]))
             out.append({"name": known.get("label") or known.get("name") or f"#{n}", **h})
         return {"id": i, "name": _name(name), "operation": _name(op), "suppressed": i in self.suppressed, "parameters": out}
 
-    def history(self):
-        ids = []
+    def formula(self, i, depth=0):
+        """Text of a calculated value, for example "length1 + 5 mm". None if it is something else or not understood."""
+        kind, v = self.nodes.get(i, (None, None))
+        try:
+            if depth > 12:  # a hostile file can link nodes in circles
+                return None
+            if kind == 5:
+                return _name(v[0])
+            if kind == 3:
+                q = value(v)
+                return f"{q['mm']:g} mm" if "mm" in q else f"{q['deg']:g}°" if "deg" in q else f"{q['si_value']:g}" if "si_value" in q else None
+            if kind == 2 and v[3] == "ArithmeticBinaryOperation":
+                a, b = (self.formula(int(x), depth + 1) for x in v[4][1:3])
+                text = f"{a} {OPERATORS[value(self.nodes[v[4][0]][1])['option']]} {b}"
+                return (f"({text})" if depth else text) if a and b else None
+            if kind == 2 and v[3] == "ApplyUnit":
+                number = self.formula(int(v[4][0]), depth + 1)
+                unit = value(self.nodes[v[4][1]][1]).get("option")
+                return number and (f"{number} mm" if unit == 0 else f"{number} (unit {unit})")  # 0 is the only code seen so far
+        except (TypeError, IndexError, KeyError, ValueError):
+            pass
+        return None
+
+    def order(self):
+        """Ids of everything in the history in its order: steps and variables."""
         for t, v in self.nodes.values():
             if t == 0:
-                ids = next((x for x in (v.values() if isinstance(v, dict) else v) if isinstance(x, list)), [])
-                break
-        return [s for s in (self.step(int(i)) for i in ids) if s]
+                return [int(x) for x in next((x for x in (v.values() if isinstance(v, dict) else v) if isinstance(x, list)), [])]
+        return []
+
+    def variables(self):
+        """Variables of the design: [{id, name, node of the value, mm | deg | si_value | formula}]."""
+        out = []
+        for i in self.order():
+            kind, v = self.nodes.get(i, (None, None))
+            if kind == 4 and isinstance(v, list) and len(v) > 2 and isinstance(v[2], int) and v[2] in self.nodes:
+                node = self.nodes[v[2]]
+                formula = self.formula(v[2]) if node[0] in (2, 5) else None
+                out.append({"id": i, "name": _name(v[0]), "node": v[2], **({"formula": formula} if formula else value(node[1]))})
+        return out
+
+    def history(self):
+        return [s for s in (self.step(i) for i in self.order()) if s]
 
     def failed_steps(self):
         """Names of steps that Shapr3D could not rebuild. Sketches that lost their plane are not marked in the file, only in the app."""
@@ -341,6 +381,8 @@ def curve(cid, data):
 
 def _value_text(p):
     n = p["name"]
+    if "formula" in p:
+        return f"{n} = {p['formula']} (calculated)"
     if "mm" in p:
         return f"{n}={p['mm']:g} mm"
     if "deg" in p:
@@ -393,9 +435,12 @@ def overview(d, title=None, max_steps=150, max_items=200):
     if d.body_names:
         out.append(f"Body names used in the history: {', '.join(d.body_names[:60])}" + (" …" if len(d.body_names) > 60 else ""))
     out += ["", "ITEMS"] + lines[:max_items] + ([f"… and {len(lines) - max_items} more"] if len(lines) > max_items else [])
+    variables = d.variables()
+    if variables:
+        out += ["", "VARIABLES"] + ["- " + (_value_text(v) or f"{v['name']} = {v.get('si_value', '?')}") for v in variables[:max_items]]
     out += ["", "HISTORY"]
     for k in steps[:max_steps]:
-        sizes = [r for p in k["parameters"] if p.get("mm") or p.get("deg") or p.get("meaning") if (r := _value_text(p))]
+        sizes = [r for p in k["parameters"] if p.get("mm") or p.get("deg") or p.get("formula") or p.get("meaning") if (r := _value_text(p))]
         out.append(f"{k['id']}: {k['name']} ({k['operation']})" + (" SUPPRESSED" if k["suppressed"] else "")
                    + (": " + ", ".join(sizes) if sizes else ""))
     if len(steps) > max_steps:
@@ -422,34 +467,46 @@ def _encode_quantity(unit, si):
 def change_parameters(source, target, changes):
     """Write a copy of a design with other dimensions in its history steps.
 
-    changes: [{"step": id or name, "parameter": name, "value": number in mm or degrees}]. Shapr3D keeps the finished shapes in the file; without
+    changes: [{"step": id or name, "parameter": name, "value": number in mm or degrees}]; a variable is a step with the parameter "value". Shapr3D keeps the finished shapes in the file; without
     the cached results (PersistedCalls) of a step it rebuilds that step when the copy is opened. Only the first changed step and those after it are
     rebuilt, so older steps stay exactly as they were. The source file is never modified. Returns (changes done, rebuilt steps).
     """
     d = Design(source)
     if (d.schema or 0) < NAMED_PARAMETERS_SINCE:
         raise ValueError("this design was saved by an old version of Shapr3D; open it in the app and export it again first")
-    steps, done, blobs = d.history(), [], {}
+    steps, order, variables, done, blobs = d.history(), d.order(), d.variables(), [], {}
     for c in changes:
         wanted, name, number = str(c["step"]).strip(), str(c["parameter"]).strip(), float(c["value"])
         if not math.isfinite(number):
             raise ValueError("the value has to be a finite number")
-        hits = [s for s in steps if str(s["id"]) == wanted] or [s for s in steps if (s["name"] or "").lower() == wanted.lower()]
+        variable = next((v for v in variables if wanted in (str(v["id"]), v["name"])), None)
+        if variable:
+            s, k = {"id": variable["id"], "name": variable["name"], "suppressed": False, "parameters": [{**variable, "name": "value"}]}, 0
+            if "mm" not in variable and "deg" not in variable:
+                raise ValueError(f'the variable "{variable["name"]}" is {"calculated: " + variable["formula"] if "formula" in variable else "not a length or angle"}'
+                                 ", so it is left alone; ask the user to change it in Shapr3D")
+        hits = [s] if variable else [s for s in steps if str(s["id"]) == wanted] or [s for s in steps if (s["name"] or "").lower() == wanted.lower()]
         if len(hits) != 1:
             raise ValueError(f'step "{wanted}": ' + ("there are several steps of this name, use the id" if hits else
                              "not found in the history (ids change when a design is opened as a new project, so read it again)"))
         s = hits[0]
         numeric = [p for p in s["parameters"] if "mm" in p or "deg" in p]
-        k = next((i for i, p in enumerate(s["parameters"]) if p in numeric and p["name"].lower() == name.lower()), None)
+        calculated = next((p for p in s["parameters"] if "formula" in p and p["name"].lower() == name.lower()), None)
+        if calculated and not variable:
+            raise ValueError(f'"{calculated["name"]}" of step "{s["name"]}" is calculated: {calculated["formula"]}. Change the variable instead '
+                             '(step = name of the variable, parameter = "value") or ask the user')
+        k = 0 if variable else next((i for i, p in enumerate(s["parameters"]) if p in numeric and p["name"].lower() == name.lower()), None)
         if k is None:
             raise ValueError(f'step "{s["name"]}" has no dimension "{name}"; it has: {", ".join(p["name"] for p in numeric) or "none"}')
-        p, node = s["parameters"][k], d.parameter_ids(s["id"])[k]
+        p, node = s["parameters"][k], variable["node"] if variable else d.parameter_ids(s["id"])[k]
+        if abs(number) > (LARGEST_MM if "mm" in p else 360):
+            raise ValueError(f"{number:g} {'mm' if 'mm' in p else 'degrees'} is out of range for {p['name']}; values are in mm and degrees")
         unit = d.nodes[node][1][0][0][1][0]
         blobs[node] = (unit, number / 1000 if "mm" in p else math.radians(number))
-        done.append({"step": s["name"], "id": s["id"], "position": steps.index(s), "parameter": p["name"], "unit": "mm" if "mm" in p else "°",
+        done.append({"step": s["name"], "id": s["id"], "variable": bool(variable), "position": order.index(s["id"]), "suppressed": s["suppressed"], "parameter": p["name"], "unit": "mm" if "mm" in p else "°",
                      "before": p.get("mm", p.get("deg")), "after": number})
-    first = min(i for i, s in enumerate(steps) if s["id"] in {x["id"] for x in done})
-    rebuilt = steps[first:]
+    first = min(x["position"] for x in done)
+    rebuilt = [s for s in steps if order.index(s["id"]) >= first]
     rebuilt_ids = {s["id"] for s in rebuilt}
     target = Path(target)
     with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-") as t:

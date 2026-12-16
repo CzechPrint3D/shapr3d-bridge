@@ -22,5 +22,6 @@ account. The hook keeps secrets and personal data out of commits.
 | `src/shapr3d_bridge/modeling.py` | builds, measures and draws parts |
 | `src/shapr3d_bridge/app.py` | import and export step by step |
 | `helper/main.swift` | helper app with the macOS permissions |
+| `src/shapr3d_bridge/helper/windows_helper.ps1` | the same steps for Windows, in PowerShell |
 
 Change the helper only when there is no other way: after every new build all users have to allow it again. `helper/build.sh` builds it.

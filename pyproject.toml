@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "shapr3d-bridge"
-version = "0.2.1"
+version = "0.3.0"
 description = "Unofficial MCP server that connects AI agents to Shapr3D on macOS: read designs, create and edit parts via STEP, open, export, screenshot."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"

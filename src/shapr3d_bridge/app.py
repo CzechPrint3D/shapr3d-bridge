@@ -1,21 +1,34 @@
-"""Control the Shapr3D app on macOS.
+"""Control the Shapr3D app on macOS and Windows.
 
-Shapr3D has no API. Files are handed over through the system (`open`), dialogs, menus and screenshots go through
+Shapr3D has no API. On macOS files are handed over through the system (`open`), dialogs, menus and screenshots go through
 "Bridge Helper for Shapr3D.app", the only holder of the Accessibility and Screen Recording permissions. Everything happens in the
 background, only a menu action (export, undo…) brings Shapr3D forward for about a second, because it disables its menus otherwise.
+
+On Windows the same steps go through helper/windows_helper.ps1 (UI Automation, no permissions needed). Files are imported through the menu of
+Shapr3D and its file dialog.
 """
+import contextlib
 import filecmp
 import json
+import os
+import plistlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
+from . import units
+
 MAC = sys.platform == "darwin"
+WINDOWS = sys.platform == "win32"
 SHAPR3D = "com.shapr3d.shapr"
+WINDOWS_APP = "Shapr3D.Shapr3D_dvv5p1vgwv6mp!App"  # the Store package of Shapr3D
+WINDOWS_HELPER = Path(__file__).parent / "helper" / "windows_helper.ps1"
 HELPER_ID = "io.github.shapr3d-bridge.helper"
 HELPER_NAME = "Bridge Helper for Shapr3D.app"
 BUNDLED_HELPER = Path(__file__).parent / "helper" / HELPER_NAME
@@ -30,6 +43,9 @@ PERMISSION_HELP = ("In System Settings > Privacy & Security, turn on \"Bridge He
                    "your home folder. If it is listed and on but still refused, remove it with - and add it again.")
 
 
+TESTED_VERSION = (26, 231)  # newest Shapr3D this version was tested with
+
+
 class BridgeError(RuntimeError):
     def __init__(self, message, code="error"):
         super().__init__(message)
@@ -38,7 +54,51 @@ class BridgeError(RuntimeError):
 
 def _mac_only():
     if not MAC:
-        raise BridgeError("controlling the app works on macOS only; reading .shapr files and modelling to STEP work here too")
+        raise BridgeError("this is needed on macOS only")
+
+
+def _app_control():
+    if not (MAC or WINDOWS):
+        raise BridgeError("controlling the app works on macOS and Windows only; reading .shapr files and modelling to STEP work here too")
+
+
+def _private_folder():
+    return Path.home() / "Library/Caches/shapr3d-bridge" if MAC else Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "shapr3d-bridge"
+
+
+def _lock(f):
+    try:
+        if WINDOWS:
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def exclusive(wait=120):
+    """One agent at a time: the clicks of two of them would mix in the one Shapr3D window. The system frees the lock even after a crash."""
+    f = None
+    try:
+        _private_folder().mkdir(parents=True, exist_ok=True)
+        f = open(_private_folder() / "lock", "a+")
+    except OSError:  # an agent in a sandbox may not write there; it works without the lock
+        pass
+    try:
+        end = time.time() + wait
+        while f and not _lock(f):
+            if time.time() > end:
+                raise BridgeError(f"another agent is working with Shapr3D and did not finish in {wait} s; try again later", "busy")
+            time.sleep(0.3)
+        yield
+    finally:
+        if f:
+            f.close()
 
 
 # --- helper ---
@@ -69,16 +129,48 @@ def forget_permissions():
 
 
 def uninstall_helper():
-    _mac_only()
-    if HELPER.exists():
+    shutil.rmtree(_private_folder(), ignore_errors=True)
+    if MAC and HELPER.exists():
         forget_permissions()
         shutil.rmtree(HELPER)
         return True
     return False
 
 
+SCRIPTS_BLOCKED = ("this Windows does not let the bridge run its PowerShell helper, probably because of a company policy or an antivirus, so it cannot control "
+                   "Shapr3D. Reading .shapr files, modelling and measuring still work. Nothing is wrong with Shapr3D; only the administrator of this computer can "
+                   "allow the script (windows_helper.ps1 in the folder of the bridge)")
+
+
+def _run_windows_helper(request, limit):
+    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-") as d:
+        todo, result = Path(d) / "steps.json", Path(d) / "result.json"
+        todo.write_text(json.dumps([request], ensure_ascii=False), encoding="utf-8")
+        root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        shell = root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        try:  # Bypass applies to this one process only; no window, no profile
+            r = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(WINDOWS_HELPER),
+                                "-In", str(todo), "-Out", str(result)], capture_output=True, text=True, timeout=limit,
+                               errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
+        except subprocess.TimeoutExpired:
+            raise BridgeError(f"the helper did not answer in {limit} s") from None
+        except OSError as e:  # powershell.exe itself is missing or forbidden
+            raise BridgeError(f"{SCRIPTS_BLOCKED} ({e.strerror})", "scripts_blocked") from None
+        if not result.exists():
+            why = (r.stderr or r.stdout).strip()
+            if re.search("PSSecurityException|UnauthorizedAccess|ScriptContainedMaliciousContent", "".join(why.split())):  # ids, the same in every language
+                raise BridgeError(SCRIPTS_BLOCKED, "scripts_blocked")
+            raise BridgeError(f"the helper returned nothing: {why[-600:]}")
+        v = json.loads(result.read_text(encoding="utf-8"))
+        if v.get("code") == "scripts_blocked":
+            raise BridgeError(SCRIPTS_BLOCKED, "scripts_blocked")
+        return v
+
+
 def _run_helper(request, limit=60):
-    _mac_only()
+    _app_control()
+    if WINDOWS:
+        return _run_windows_helper(request, limit)
     if not HELPER.exists():
         raise BridgeError("the helper app is not installed yet; run the setup (tool shapr3d_setup or `shapr3d-bridge setup`)", "no_helper")
     with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-") as d:
@@ -102,7 +194,20 @@ def _run_helper(request, limit=60):
 
 
 def _app_runs():
+    if WINDOWS:
+        r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Shapr3D.exe", "/NH"], capture_output=True, text=True, errors="replace",
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        return "Shapr3D.exe" in r.stdout
     return subprocess.run(["/usr/bin/pgrep", "-x", "Shapr3D"], capture_output=True).returncode == 0
+
+
+def _composed(x):
+    """macOS spells accents in file names as letter + accent, others as one character. One spelling everywhere, so names can be compared."""
+    if isinstance(x, str):
+        return unicodedata.normalize("NFC", x)
+    if isinstance(x, list):
+        return [_composed(y) for y in x]
+    return {k: _composed(y) for k, y in x.items()} if isinstance(x, dict) else x
 
 
 def step(op, **args):
@@ -111,7 +216,7 @@ def step(op, **args):
         v = _run_helper({"op": op, **args})
         code = v.get("code")
         if not v.get("error"):
-            return v["steps"][0]
+            return _composed(v["steps"][0])
         # Once in a while macOS does not see the running app or its menus for a moment. These errors come before anything is
         # pressed, so it is safe to repeat the step.
         if attempt == 3 or not (code in ("menu_missing", "no_save_panel") or code == "not_running" and _app_runs()):
@@ -122,6 +227,11 @@ def step(op, **args):
 
 
 def status():
+    if WINDOWS:
+        out = {"platform": "windows", "helper": "built in, needs no permissions"}
+        out.update(step("status"))
+        out["shapr3d_version"] = out.get("shapr3d_version") or "Shapr3D is not installed (it comes from the Microsoft Store)"
+        return _with_version_note(out)
     if not MAC:
         return {"platform": sys.platform, "app_control": False}
     out = {"helper": "installed" if helper_current() else "outdated: run the setup" if HELPER.exists() else "not installed: run the setup"}
@@ -136,11 +246,25 @@ def status():
     path = next((x for x in r.stdout.splitlines() if x.endswith(".app")), None) or "/Applications/Shapr3D.app"
     v = subprocess.run(["/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", f"{path}/Contents/Info.plist"], capture_output=True, text=True)
     out["shapr3d_version"] = v.stdout.strip() if v.returncode == 0 else "Shapr3D is not installed"
+    return _with_version_note(out)
+
+
+def newer_than_tested(version):
+    m = re.match(r"(\d+)\.(\d+)", version or "")
+    return bool(m) and (int(m[1]), int(m[2])) > TESTED_VERSION
+
+
+def _with_version_note(out):
+    if newer_than_tested(out["shapr3d_version"]):
+        out["note"] = (f"This Shapr3D is newer than the one the bridge was tested with ({TESTED_VERSION[0]}.{TESTED_VERSION[1]}). If something fails, let the user "
+                       "run `shapr3d-bridge doctor` and look for an update of the bridge.")
     return out
 
 
 def request_permissions():
     """Install the helper, let macOS ask, and open the settings page of the first missing permission."""
+    if WINDOWS:
+        return {"helper": str(WINDOWS_HELPER), "newly_installed": False, "accessibility": True, "screen_recording": True, "ready": True}
     changed = install_helper()
     p = step("request_permissions")
     missing = next((k for k in PAGES if not p[k]), None)
@@ -156,6 +280,12 @@ def open_settings(permission):
 
 # --- app ---
 def _launch(path=None):
+    if WINDOWS:  # never with a file: while a tool is in use Shapr3D ignores it without a word
+        try:
+            os.startfile(f"shell:AppsFolder\\{WINDOWS_APP}")
+        except OSError as e:
+            raise BridgeError(f"Shapr3D cannot be started: {e}") from None
+        return
     r = subprocess.run(["/usr/bin/open", "-g", "-b", SHAPR3D] + ([str(path)] if path else []), capture_output=True, text=True)
     if r.returncode:
         raise BridgeError(f"Shapr3D cannot be started: {r.stderr.strip()}")
@@ -194,7 +324,7 @@ def _wait_for_project(seconds):
 
 
 def _import_steps(p):
-    return sum(f'"{p.name}' in x for x in step("labels"))
+    return sum(f'"{_composed(p.name)}' in x for x in step("labels"))
 
 
 def open_file(path, into="new"):
@@ -206,7 +336,9 @@ def open_file(path, into="new"):
         raise BridgeError(f"Shapr3D cannot open {p.suffix or 'files without an extension'}")
     if into not in ("new", "current"):
         raise BridgeError("into has to be new or current")
-    _mac_only()
+    _app_control()
+    if WINDOWS:
+        return _open_windows(p, into)
     s = step("status") if HELPER.exists() else {"accessibility": False}
     if not s["accessibility"]:
         _launch(p)
@@ -223,12 +355,17 @@ def open_file(path, into="new"):
         time.sleep(3)  # signing in and the dashboard
         s = step("status")
     _refuse_open_dialog(s)
-    count = lambda: sum(p.name in x for x in step("labels"))  # noqa: E731
+    if s["project_open"]:
+        _refuse_unfinished(f"open {p.name}")
+    name = _composed(p.name)
+    count = lambda: sum(name in x for x in step("labels"))  # noqa: E731
     before, titles, steps_before = count(), set(s["windows"]), _import_steps(p) if into == "current" else 0
     _launch(p)
     limit = 90 + int(p.stat().st_size / 1e6 * 4)  # large STEP files take longer
-    end, chosen, confirmed, quiet = time.time() + limit, False, False, 0
+    end, chosen, confirmed, quiet, started = time.time() + limit, False, False, 0, time.time()
     while time.time() < end:
+        if not chosen and not confirmed and time.time() > started + 12 and _sketching():
+            raise BridgeError(UNFINISHED.format(what=f"open {p.name}"), "unfinished")
         kind = step("wait_dialog", timeout=1.0 if not confirmed else 0.3)["dialog"]
         if kind == "import_location":
             if not chosen:
@@ -242,7 +379,7 @@ def open_file(path, into="new"):
         elif kind:
             raise BridgeError(f"Shapr3D shows a dialog instead of importing: {_dialog_text()[0]}")
         else:
-            new_title = any(w == p.name or w.startswith(p.name + " (") for w in step("status")["windows"] if w not in titles)
+            new_title = any(w == name or w.startswith(name + " (") for w in step("status")["windows"] if w not in titles)
             if new_title or count() > before:
                 out = {"opened": str(p), "verified": True, "into": "current project" if into == "current" and chosen else "new project"}
                 if not _wait_until_ready(p, steps_before, end):
@@ -250,12 +387,141 @@ def open_file(path, into="new"):
                 return out
             if confirmed:
                 quiet += 1
-                if quiet > 15 and p.name in titles:  # a project of the same name was open, so the name proves nothing
+                if quiet > 15 and name in titles:  # a project of the same name was open, so the name proves nothing
                     return {"opened": str(p), "verified": False, "note": "The import was confirmed, but a project of the same name was already open; "
                                                                          "check the result with a screenshot."}
                 time.sleep(0.5)
     raise BridgeError(f"the import of {p.name} could not be verified in {limit} s (dialog confirmed: {'yes' if confirmed else 'no'}). Look at a "
                       "screenshot and do not just repeat it, the part could be imported twice.")
+
+
+def _start_windows():
+    """Start Shapr3D and wait for its menu bar (dashboard or project)."""
+    _launch()
+    end = time.time() + 60
+    while not (s := step("status")).get("language"):
+        if time.time() > end:
+            raise BridgeError("Shapr3D did not start in 60 s")
+        time.sleep(0.5)
+    time.sleep(2)  # signing in and the dashboard
+    return step("status")
+
+
+def _close_project_windows():
+    """Back to the dashboard: on Windows a new project from a file is created there. Shapr3D saves projects by itself; anything it asks
+    is left to the user."""
+    step("menu", action="close_project")
+    end = time.time() + 15
+    while time.time() < end:
+        s = step("status")
+        if s.get("dialog"):
+            raise BridgeError(f"Shapr3D asks something before it closes the project ({_dialog_text()[0]}); answer it in the app, nothing was chosen")
+        if not s["project_open"]:
+            return
+        time.sleep(0.4)
+    raise BridgeError("the open project did not close in 15 s; look at a screenshot")
+
+
+def _open_windows(p, into):
+    s = step("status")
+    if not s["running"]:
+        s = _start_windows()
+    if s.get("minimized"):
+        raise BridgeError("the Shapr3D window is minimized and Windows pauses it; restore the window first", "minimized")
+    _refuse_open_dialog(s)
+    if s["project_open"]:
+        _refuse_unfinished(f"open {p.name}")
+    note = None
+    if into == "current" and not s["project_open"]:
+        into, note = "new", "No project was open, so the file was opened as a new project."
+    if into == "new" and s["project_open"]:
+        _close_project_windows()
+    steps_before = _import_steps(p) if into == "current" else 0
+    step("menu", action="import_file" if into == "current" else "import_new")
+    end = time.time() + 20
+    while (kind := step("wait_dialog", timeout=2.0)["dialog"]) != "open_panel":
+        if kind:
+            raise BridgeError(f"Shapr3D shows a dialog instead of the file dialog: {_dialog_text()[0]}")
+        if time.time() > end:
+            raise BridgeError("the file dialog of Shapr3D did not open in 20 s; look at a screenshot")
+    try:
+        step("open_file", path=str(p))
+    except BridgeError:
+        step("cancel_save")
+        raise
+    limit = 90 + int(p.stat().st_size / 1e6 * 4)  # large STEP files take longer
+    end, confirmed, has_step = time.time() + limit, False, p.suffix.lower() not in (".shapr", ".dxf", ".dwg", ".dxb")
+    while time.time() < end:
+        kind = step("wait_dialog", timeout=1.0 if not confirmed else 0.3)["dialog"]
+        if kind == "import_preferences":
+            step("button", name="import")
+            confirmed = True
+            time.sleep(0.8)
+        elif kind == "open_panel":  # it refused the file, or is still busy with it
+            time.sleep(0.5)
+        elif kind:
+            raise BridgeError(f"Shapr3D shows a dialog instead of importing: {_dialog_text()[0]}")
+        else:
+            now = step("status")
+            if now["project_open"] and (_import_steps(p) > steps_before if has_step else into == "new" or confirmed):
+                out = {"opened": str(p), "verified": True, "into": "current project" if into == "current" else "new project"}
+                return {**out, **({"note": note} if note else {})}
+            time.sleep(0.5)
+    raise BridgeError(f"the import of {p.name} could not be verified in {limit} s (dialog confirmed: {'yes' if confirmed else 'no'}). Look at a "
+                      "screenshot and do not just repeat it, the part could be imported twice.")
+
+
+def _wait_for_file(folder, token, timeout):
+    """The exported file in its own folder, once its size stopped changing. The dialog may add the extension of its file type (.iges for .igs)."""
+    start, sizes = time.time(), {}
+    while time.time() - start < timeout:
+        for f in folder.glob(token + "*"):
+            try:
+                now = f.stat().st_size
+            except OSError:
+                continue
+            if now and sizes.get(f) == now:
+                return f
+            sizes[f] = now
+        time.sleep(0.4)
+    return None
+
+
+UNFINISHED = ("Shapr3D did not {what}: a sketch or tool is still in use there. Nothing was changed, so the work in it is safe. Ask the user to "
+              "finish it (Return) or cancel it (Esc) in Shapr3D, then try again")
+
+
+def _mac_words(**keys):
+    """Words of the Mac app in its own language: the key in its translations -> the text; English if they cannot be read."""
+    try:
+        own = f"/Applications/Shapr3D.app/Contents/Resources/{step('status').get('language') or 'en'}.lproj/Localizable.strings"
+        r = subprocess.run(["/usr/bin/plutil", "-convert", "xml1", "-o", "-", own], capture_output=True, timeout=20)
+        table = plistlib.loads(r.stdout) if r.returncode == 0 else {}
+    except (subprocess.TimeoutExpired, plistlib.InvalidFileException, ValueError):
+        table = {}
+    return [table.get(key.replace("__", ".")) or english for key, english in keys.items()]
+
+
+def _sketching():
+    """Whether the sketch tools are on (Mac)."""
+    return _mac_words(Overlay__SketchingSubMenu__exitSketching="Exit Sketching")[0] in labels()
+
+
+def _tool_in_use():
+    """Whether a tool waits for Done or Cancel, for example an extrusion with a new length that is not confirmed yet."""
+    if WINDOWS:
+        return step("tool_in_use")["tool_in_use"]
+    seen = labels()
+    return all(word in seen for word in _mac_words(General__cancel="Cancel", General__done="Done"))
+
+
+def _refuse_unfinished(what):
+    """Before anything is pressed: Shapr3D leaves an unfinished tool without asking. On Windows its values are lost, on the Mac they are confirmed."""
+    end = time.time() + 2  # on Windows the back button can be off for a moment while the app works
+    while _tool_in_use():
+        if time.time() > end:
+            raise BridgeError(UNFINISHED.format(what=what), "unfinished")
+        time.sleep(0.4)
 
 
 def _find_saved(token, timeout):
@@ -291,9 +557,12 @@ def _press_export(fmt):
         except BridgeError as e:
             if e.code != "menu_disabled":
                 raise
+            if MAC and attempt == 2 and _sketching():
+                raise BridgeError(UNFINISHED.format(what="export"), "unfinished") from None
             if attempt == 3:
-                raise BridgeError("Shapr3D does not offer this export now. Either the project has nothing to export in this format, or another app kept the "
-                                  "focus: ask the user not to click or type for a few seconds and try again", e.code) from None
+                raise BridgeError("Shapr3D does not offer this export now. Either the project has nothing to export in this format, or a tool is still in use in "
+                                  "Shapr3D (finish it with Return or cancel it with Esc), or another app kept the focus: ask the user not to click or type for a "
+                                  "few seconds and try again", e.code) from None
         time.sleep(1)
 
 
@@ -315,6 +584,7 @@ def export(fmt, output, overwrite=False, timeout=120):
     _refuse_open_dialog(s)
     if not s["project_open"] and not _wait_for_project(3):
         raise BridgeError("no project is open in Shapr3D, there is nothing to export")
+    _refuse_unfinished("export")
     _press_export(fmt)
     started, again = time.time(), False
     end = started + 60  # large projects take a while to prepare
@@ -334,37 +604,86 @@ def export(fmt, output, overwrite=False, timeout=120):
         if time.time() > end:
             raise BridgeError("the save panel did not open in 60 s; look at a screenshot")
     token = f"shapr3d-bridge-{uuid.uuid4().hex[:10]}"
-    try:
-        saved = step("save", name=token + ext)
-    except BridgeError:
-        step("cancel_save")
-        raise
-    if again and step("wait_dialog", timeout=3.0)["dialog"] == "save_panel":  # it was only slow and now asks a second time
-        step("cancel_save")
-    found, denied = _find_saved(token, timeout)
-    if not found:
-        hint = (f" The agent is not allowed to read {', '.join(sorted(denied))}: allow it in System Settings > Privacy & Security > Files and Folders."
-                if denied else "")
-        raise BridgeError(f"Shapr3D saved {saved['name']} into \"{saved['folder']}\", but the file was not found in {timeout} s.{hint}")
-    p.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(found), str(p))
+    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-", ignore_cleanup_errors=True) as folder:
+        try:  # on Windows the dialog takes a full path: a new, empty folder, so it never asks to replace a file
+            saved = step("save", path=str(Path(folder) / (token + ext))) if WINDOWS else step("save", name=token + ext)
+        except BridgeError:
+            step("cancel_save")
+            raise
+        if again and step("wait_dialog", timeout=3.0)["dialog"] == "save_panel":  # it was only slow and now asks a second time
+            step("cancel_save")
+        found, denied = (_wait_for_file(Path(folder), token, timeout), set()) if WINDOWS else _find_saved(token, timeout)
+        if WINDOWS and not found and (kind := step("status").get("dialog")):
+            if kind != "save_panel":
+                raise BridgeError(f"the export did not finish, Shapr3D says: {_dialog_text()[0]}")
+            step("cancel_save")
+            raise BridgeError("the save dialog did not take the file name; it was cancelled")
+        if not found:
+            hint = (f" The agent is not allowed to read {', '.join(sorted(denied))}: allow it in System Settings > Privacy & Security > Files and Folders."
+                    if denied else "")
+            raise BridgeError(f"Shapr3D saved {saved['name']} into \"{saved['folder']}\", but the file was not found in {timeout} s.{hint}")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(found), str(p))
     out = {"file": str(p), "project": next((w for w in s["windows"] if w), ""), "bytes": p.stat().st_size}
     if fmt in ("obj", "glb"):
         out["units"] = "metres (that is how Shapr3D writes this format); scale by 1000 for printing"
+    if fmt == "stl":
+        out["units"] = _stl_in_mm(p)
     return out
 
 
-def screenshot(path):
-    return step("screenshot", path=str(Path(path).expanduser().resolve()))
+def _stl_in_mm(stl):
+    """Shapr3D writes an STL in the unit of the project and the file does not say which. Everybody reads it as mm, so it is converted to mm.
+    A 3MF of the same project tells the unit."""
+    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-", ignore_cleanup_errors=True) as d:
+        try:
+            unit = units.of_3mf(export("3mf", Path(d) / "unit.3mf")["file"])
+        except (BridgeError, OSError, ValueError) as e:
+            return f"UNKNOWN, check the size: Shapr3D writes STL in the unit of the project and that could not be found out ({e})"
+    if unit == "millimeter":
+        return "mm"
+    units.scale_stl(stl, units.MM[unit])
+    return f"mm, converted: the project is in {unit}"
 
 
-def history_marks(picture):
-    """Count the red marks of failed history steps in a picture of the window.
+WINDOW_WIDTH = """ObjC.import('CoreGraphics');
+const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, $.kCGNullWindowID)));
+const own = all.filter(w => w.kCGWindowOwnerName == 'Shapr3D' && w.kCGWindowLayer == 0 && w.kCGWindowBounds.Width > 200 && w.kCGWindowBounds.Height > 100);
+const rank = w => (w.kCGWindowIsOnscreen ? 1e9 : 0) + w.kCGWindowBounds.Width * w.kCGWindowBounds.Height;
+own.sort((a, b) => rank(b) - rank(a)); own.length ? own[0].kCGWindowBounds.Width : 0"""
 
-    The History button carries one even when its panel is closed or the failed step is scrolled away; neither the exported file nor the labels
-    say it reliably. The mark is a compact red spot of about 12 points in the right half of the window.
+
+def screenshot(path, max_width=1600):
+    """A picture of the window. scale = pixels of the picture per point of the window, None if unknown.
+
+    max_width=None keeps every pixel, for history_marks. The macOS helper always limits the width to 1600, so wide windows are scaled down there.
     """
+    out = step("screenshot", path=str(Path(path).expanduser().resolve()), **({"max_width": max_width} if WINDOWS else {}))
+    if MAC:
+        try:  # the size of a window needs no permission
+            r = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", WINDOW_WIDTH], capture_output=True, text=True, timeout=10)
+            width = float(r.stdout.strip() or 0)
+        except (subprocess.TimeoutExpired, ValueError):
+            width = 0
+        out["scale"] = round(min(1.0, out["width"] / width), 4) if width else None
+    return out
+
+
+def history_marks(picture, scale=1.0, windows=WINDOWS):
+    """Count the red marks of failed history steps in a picture of the window. None when the picture cannot tell, so nobody takes it for "no marks".
+
+    On the Mac the History button carries a mark of 12 points even when its panel is closed or the failed step is scrolled away; neither the
+    exported file nor the labels say it reliably. On Windows the button only gets a dot of 5 points, too small to be sure of; the mark there is a
+    light red triangle of about 12 x 10 points next to the step, so only steps that are visible in the History panel count. Both are in the right
+    half of the window.
+    """
+    if not scale or (9 if windows else 12) * scale < 6:  # a mark of a few pixels cannot be told from noise
+        return None
     from PIL import Image
+    if windows:
+        low, high, slack, (r, g, b) = 9 * scale, 16 * scale, max(3, 4 * scale), (200, 70, 60)
+    else:
+        low, high, slack, (r, g, b) = 10 * scale - 1, 16 * scale + 1, max(2, 2 * scale), (170, 90, 90)
     with Image.open(picture) as i:
         image = i.convert("RGB")
     width, height = image.size
@@ -372,7 +691,7 @@ def history_marks(picture):
     red = set()
     for y in range(height):
         row = pixels[(y * width + left) * 3:(y + 1) * width * 3]
-        red.update((x, y) for x in range(width - left) if row[3 * x] > 170 and row[3 * x] - row[3 * x + 1] > 90 and row[3 * x] - row[3 * x + 2] > 90)
+        red.update((x, y) for x in range(width - left) if row[3 * x] > r and row[3 * x] - row[3 * x + 1] > g and row[3 * x] - row[3 * x + 2] > b)
     count = 0
     while red:
         todo, spot = [red.pop()], []
@@ -384,7 +703,7 @@ def history_marks(picture):
                     red.remove(n)
                     todo.append(n)
         w, h = (max(p[k] for p in spot) - min(p[k] for p in spot) + 1 for k in (0, 1))
-        count += 10 <= w <= 16 and 10 <= h <= 16 and abs(w - h) <= 2 and 0.5 < len(spot) / (w * h) < 0.9
+        count += low <= w <= high and low <= h <= high and abs(w - h) <= slack and 0.4 < len(spot) / (w * h) < 0.9
     return count
 
 
@@ -402,5 +721,6 @@ def menu(path=None, action=None):
     if action == "view":
         return step("menu", path=path or [])
     if action:
+        _refuse_unfinished({"close_project": "close the project"}.get(action, action))
         return step("menu", action=action)
     return step("menu_list", path=path or [])

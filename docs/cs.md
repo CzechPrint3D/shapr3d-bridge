@@ -1,6 +1,6 @@
 # shapr3d-bridge česky
 
-Propojí tvého AI agenta se Shapr3D na Macu. Agent přečte návrh, který máš otevřený, upraví díl nebo vymodeluje nový a otevře ti ho.
+Propojí tvého AI agenta se Shapr3D na Macu nebo ve Windows. Agent přečte návrh, který máš otevřený, upraví díl nebo vymodeluje nový a otevře ti ho.
 
 > „Přečti projekt, který mám otevřený v Shapr3D. Jaké má zaoblení?“
 >
@@ -12,21 +12,22 @@ Propojí tvého AI agenta se Shapr3D na Macu. Agent přečte návrh, který má�
 
 ## Instalace
 
-Potřebuješ Mac s macOS 14 nebo novějším, Shapr3D a [uv](https://docs.astral.sh/uv/) (`brew install uv`).
+Potřebuješ Shapr3D na Macu (macOS 14 nebo novější) nebo ve Windows 11 a program [uv](https://docs.astral.sh/uv/): na Macu `brew install uv`, ve Windows
+`winget install astral-sh.uv` a `winget install Git.Git`.
 
 1. Nainstaluj most:
 
    ```sh
-   uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.2.1
+   uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.0
    ```
 
-2. Povol pomocnou aplikaci. Příkaz otevře správné stránky Nastavení a počká na tebe:
+2. Dokonči nastavení. Na Macu příkaz otevře správné stránky Nastavení a počká, až povolíš pomocnou aplikaci. Ve Windows se nic povolovat nemusí:
 
    ```sh
    shapr3d-bridge setup
    ```
 
-   V *Nastavení systému → Soukromí a zabezpečení* zapni **Bridge Helper for Shapr3D** na stránkách **Ovládání zařízení a přístup k datům** (import, export; ve starším macOS
+   Na Macu: v *Nastavení systému → Soukromí a zabezpečení* zapni **Bridge Helper for Shapr3D** na stránkách **Ovládání zařízení a přístup k datům** (import, export; ve starším macOS
    **Zpřístupnění**) a **Záznam obrazovky a systémového zvuku** (snímky, nepovinné). Když tam není, přetáhni ho do seznamu z okna Finderu, které se otevře.
 
 3. Přidej ho do svého agenta (`claude-code`, `codex` nebo `opencode`, pro ostatní `shapr3d-bridge config`):
@@ -40,10 +41,14 @@ Otevři novou relaci a zeptej se: „Co mám otevřené v Shapr3D?“
 ## Dobré vědět
 
 - Změna rozměru existujícího kroku (délka vysunutí, poloměr zaoblení, tloušťka stěny) zachová historii. Shapr3D model přepočítá a agent ti řekne, když některý krok nevyjde.
+- **Něco nejde?** `shapr3d-bridge doctor` všechno prověří a řekne, co udělat. Nic nemění.
+- **Aktualizace:** `shapr3d-bridge update`. Z verze 0.2 a starší naposledy ručně instalačním příkazem s `--force`.
 - Po aktualizaci restartuj agenta, jinak mu dál běží stará verze (Claude Desktop úplně ukončit, u OpenCode `opencode service restart`).
 - Nově vymodelované díly a prvky jsou skutečná upravitelná tělesa, ale bez historie kroků. Skicovat a přidávat kroky přímo v aplikaci most neumí.
 - Tvůj projekt zůstává beze změny, výsledek se otevře jako nový. Do otevřeného projektu se díl přidá, jen když o to řekneš.
-- Při exportu jde Shapr3D asi na vteřinu dopředu. Chvíli nepiš.
+- Nejdřív dokonči rozdělanou čáru nebo nástroj. Agent do té doby nic neexportuje ani neotevře, takže ti práci nepokazí.
+- Na Macu jde Shapr3D při exportu asi na vteřinu dopředu. Chvíli nepiš. Ve Windows zůstane na pozadí, jen ho neminimalizuj.
+- STL ukládá most vždy v milimetrech, i z projektu v palcích.
 - Agent spouští kód, kterým díly modeluje, s tvými právy. Nech si ho potvrzovat, hlavně u cizích souborů.
 - Most nic nikam neposílá. Co si agent přečte, jde ale do AI modelu, který používáš.
 - Funguje i s **lokální AI** na vlastním hardwaru, třeba přes OpenCode. Co agent přečte, pak zůstane u tebe. Postup a naměřené výsledky jsou na stránce

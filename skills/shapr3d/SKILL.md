@@ -1,13 +1,14 @@
 ---
 name: shapr3d
-description: Work with Shapr3D on macOS through the shapr3d MCP server - read .shapr designs and the open project (history, dimensions, sketches), change dimensions of history steps, create and change parts as STEP with build123d, open them in Shapr3D, export, screenshot. Use it whenever the user mentions Shapr3D or a .shapr file, or wants a part sent to or taken from Shapr3D.
+description: Work with Shapr3D on macOS and Windows through the shapr3d MCP server - read .shapr designs and the open project (history, dimensions, sketches), change dimensions of history steps, create and change parts as STEP with build123d, open them in Shapr3D, export, screenshot. Use it whenever the user mentions Shapr3D or a .shapr file, or wants a part sent to or taken from Shapr3D.
 ---
 
 # Shapr3D through the bridge
 
 Shapr3D has no API. The bridge reads `.shapr` files, builds parts with build123d and exchanges STEP files with the app. Two ways to change a design:
 
-- **Another value of an existing step** (length, radius, thickness, angle): `shapr3d_change_dimensions`. The history stays.
+- **Another value of an existing step** (length, radius, thickness, angle) or of a variable: `shapr3d_change_dimensions`. The history stays. A value shown as
+  "calculated" cannot be set; change its variable (parameter `value`) instead.
 - **New or different geometry**: STEP and build123d. The result is an editable solid **without history steps**; say so before you start.
 
 ## Workflow
@@ -21,6 +22,10 @@ Shapr3D has no API. The bridge reads `.shapr` files, builds parts with build123d
 
 ## Rules
 
+- If something fails for no clear reason, ask the user to run `shapr3d-bridge doctor` in a terminal. It changes nothing and says what to do.
+- "A sketch or tool is still in use": the user is in the middle of something. Wait for them, do not try to work around it.
+- On Windows keep Shapr3D open, not minimized, and the History panel visible. Opening a file as a new project closes the open project there first; it is saved.
+- At the end name the projects that were only steps on the way, so the user can delete them. The bridge cannot delete.
 - Check every part before you show it: look at the preview, compare size, volume and hole diameters with the request, and fix every warning.
 - Never change the user's projects unasked. `shapr3d_open` creates a new project by default; `into=current`, undo and redo only on request.
 - If an import could not be verified, do not repeat it. Take a screenshot first, the part may already be there.

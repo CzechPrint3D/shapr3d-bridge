@@ -1,5 +1,6 @@
 """MCP server (stdio, no MCP library needed) and the command line of shapr3d-bridge."""
 import base64
+import contextlib
 import json
 import os
 import re
@@ -8,18 +9,23 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 
 from . import __version__, app, shapr_file
+
+CREATED = []  # projects this server has made in Shapr3D, oldest first
+USES_APP = {"shapr3d_open", "shapr3d_export", "shapr3d_read_open_project", "shapr3d_change_dimensions", "shapr3d_menu", "shapr3d_screenshot"}
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MODEL_TIMEOUT = int(os.environ.get("SHAPR3D_BRIDGE_MODEL_TIMEOUT", "300"))
 VIEWS = ["iso", "front", "back", "right", "left", "top", "bottom"]
 FILE = {"type": "string", "description": "Absolute path of the file."}
 INSTRUCTIONS = (
-    "Bridge to Shapr3D on macOS (unofficial). Shapr3D has no API: designs are read from .shapr files, parts are built with build123d and go to the "
+    "Bridge to Shapr3D on macOS and Windows (unofficial). Shapr3D has no API: designs are read from .shapr files, parts are built with build123d and go to the "
     "app as STEP, where they are editable solids without history steps. If the user only wants another value of an existing step, use "
-    "shapr3d_change_dimensions, that keeps the history. Start with shapr3d_status; if something is missing, use shapr3d_setup and tell "
+    "shapr3d_change_dimensions, that keeps the history; a variable is changed the same way. Other agents and the user share the one Shapr3D window, so check the "
+    "project name in every result. Start with shapr3d_status; if something is missing, use shapr3d_setup and tell "
     "the user what to allow. To change a part of the open project: shapr3d_export (step), shapr3d_measure, shapr3d_create_part with inputs, "
     "shapr3d_open. Always export the open project first: a file of the same name on disk can be older than what the user sees. Parameters and history of the open project: shapr3d_read_open_project. Never change the user's projects unasked: shapr3d_open "
     "creates a new project by default, use into=current only when the user asks for it. Check every part with the preview and the measured numbers "
@@ -36,7 +42,7 @@ def tool(name, description, properties=None, required=(), read_only=False, risky
 TOOLS = [
     tool("shapr3d_status", "State of the bridge and of the Shapr3D app: version, open windows, open dialog, permissions of the helper.", read_only=True),
     tool("shapr3d_setup", "Install the helper app into ~/Applications and let macOS ask for its permissions (Accessibility, Screen Recording). The user has "
-         "to allow them in System Settings. Call it only when shapr3d_status reports something missing."),
+         "to allow them in System Settings. On Windows there is nothing to set up. Call it only when shapr3d_status reports something missing."),
     tool("shapr3d_read_design", "Read a .shapr file without the app: folders, history steps with dimensions (mm, degrees), sketches, drawings.",
          {"file": FILE}, ["file"], True),
     tool("shapr3d_design_details", "All parameters of one history step, or all curves of one sketch with coordinates in mm, from a .shapr file. Take the id or "
@@ -58,8 +64,8 @@ TOOLS = [
          "whenever the wish is another value of an existing step. Take step ids and parameter names from shapr3d_read_open_project and "
          "shapr3d_design_details, and keep the sign of the old value. Returns size and volume before and after, and says if a step failed.",
          {"changes": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["step", "parameter", "value"], "properties": {
-             "step": {"type": "string", "description": "Id or exact name of the step."},
-             "parameter": {"type": "string", "description": "For example length, radius, thickness."},
+             "step": {"type": "string", "description": "Id or exact name of the step, or the name of a variable."},
+             "parameter": {"type": "string", "description": "For example length, radius, thickness. For a variable: value."},
              "value": {"type": "number", "description": "New value in mm or degrees."}}}},
           "file": {"type": "string", "description": "A .shapr file. Leave out to use the project that is open in the app."}}, ["changes"], risky=True),
     tool("shapr3d_measure", "Measure a STEP, BREP or mesh file (STL, 3MF, OBJ): bodies with names, volume, size, validity, holes and roundings with diameter "
@@ -110,7 +116,8 @@ def geometry(v):
     """Measured geometry in a form that is easy to read."""
     out = [f"file: {f}" for f in v.get("files") or [v["file"]]] + [f"WARNING: {w}" for w in v.get("warnings") or []]
     if v.get("mesh"):
-        out.append(f"mesh: {v['triangles']} triangles, {'watertight' if v['watertight'] else 'NOT watertight'}, volume {v['volume_mm3']} mm³, size {v['size_mm']} mm")
+        out.append(f"mesh: {v['triangles']} triangles, {'watertight' if v['watertight'] else 'NOT watertight'}, volume {v['volume_mm3']} mm³, size {v['size_mm']} mm"
+                   + (f" (the file is in {v['unit_of_file']}, the numbers here are converted)" if v.get("unit_of_file") else ""))
         return "\n".join(out)
     out.append(f"bodies: {v['bodies']}, geometry {'valid' if v['valid'] else 'NOT VALID'}, volume {v['volume_mm3']} mm³, area {v['area_mm2']} mm², "
                f"size {v['size_mm']} mm (from {v['min']} to {v['max']})")
@@ -130,23 +137,44 @@ def geometry(v):
     return "\n".join(out)
 
 
+def project_title(window):
+    """Name of a project without the ending of the file it came from: "part 1.2.shapr (1)" -> "part 1.2"."""
+    endings = "|".join(e[1:] for e in app.OPENABLE)
+    return re.sub(rf"\.(?:{endings})(?: \(\d+\))?$", "", app._composed(window or ""), flags=re.I) or "project"
+
+
+def copy_name(title):
+    """File name for the changed copy: "part" -> "part changed", "part changed" -> "part changed 2". Valid on macOS and Windows."""
+    m = re.fullmatch(r"(.*) changed(?: (\d{1,6}))?", title)
+    title, ending = (m[1], f" changed {int(m[2] or 1) + 1}") if m else (title, " changed")
+    title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).encode("utf-8")[:150].decode("utf-8", "ignore").strip(" .") or "project"
+    return f"{title}{ending}.shapr"
+
+
+def made(name):
+    """Remember a new project and tell which ones of this session are there, so the user can delete what is not needed."""
+    CREATED.append(name)
+    if len(CREATED) < 2:
+        return ""
+    return (f"Projects made in Shapr3D by this session: {', '.join(CREATED[-20:])}. At the end tell the user which of them were only steps on the way: they can be "
+            "deleted in Shapr3D (Drafts, right click), the bridge cannot delete.")
+
+
 def change_dimensions(changes, file, tmp):
     def measured(label):
         r = app.export("step", tmp / f"{label}.step")
         return model({"action": "measure", "file": r["file"]})
 
     if file:
-        source, title, before, marks = Path(file).expanduser(), Path(file).stem, None, 0
+        source, title, before, marks = Path(file).expanduser(), project_title(Path(file).name), None, 0
     else:
         r = app.export("shapr", tmp / "before.shapr")
-        source, title, before = Path(r["file"]), Path(r["project"]).stem or "project", measured("before")
+        source, title, before = Path(r["file"]), project_title(r["project"]), measured("before")
         try:
-            app.screenshot(tmp / "before.png")
-            marks = app.history_marks(tmp / "before.png")
+            marks = app.history_marks(tmp / "before.png", app.screenshot(tmp / "before.png", max_width=None)["scale"])
         except app.BridgeError:  # Screen Recording is optional
             marks = None
-    m = re.fullmatch(r"(.*) changed(?: (\d+))?", title)  # "part changed" -> "part changed 2"
-    copy = tmp / (f"{m[1]} changed {int(m[2] or 1) + 1}.shapr" if m else f"{title} changed.shapr")
+    copy = tmp / copy_name(title)
     done, rebuilt = shapr_file.change_parameters(source, copy, changes)
     opened = app.open_file(copy)
     if not opened["verified"]:
@@ -154,30 +182,49 @@ def change_dimensions(changes, file, tmp):
     after = measured("after")
     # Read back what Shapr3D really has now, not what we wrote.
     new = shapr_file.Design(app.export("shapr", tmp / "after.shapr")["file"])
-    now = new.history()
+    now, order = {s["id"]: s for s in new.history()}, new.order()
+    variables = {v["id"]: {**v, "parameters": [{**v, "name": "value"}]} for v in new.variables()}
     out = []
     for d in done:
-        step = now[d["position"]] if d["position"] < len(now) else {}
+        step = {**now, **variables}.get(order[d["position"]] if d["position"] < len(order) else None, {})
         p = next((p for p in step.get("parameters", []) if p["name"] == d["parameter"]), {}) if step.get("name") == d["step"] else {}
         real = p.get("mm", p.get("deg"))
         ok = real is not None and abs(real - d["after"]) < 1e-6
         out.append(f"{d['step']}: {d['parameter']} {d['before']:g} -> {d['after']:g} {d['unit']}" + ("" if ok else f"  WARNING: Shapr3D now has {real}"))
+        if d["suppressed"]:
+            out.append(f"NOTE: the step {d['step']} is suppressed in the history, so its new value has no effect until the user switches it on again.")
+        if d["before"] * d["after"] < 0:
+            out.append(f"NOTE: {d['parameter']} of {d['step']} has the other sign now, so the step goes the opposite way. If that was not the wish, keep the old sign.")
+        elif d["before"] and not d["after"]:
+            out.append(f"NOTE: {d['parameter']} of {d['step']} is 0 now; most steps fail with that.")
+    if (new.schema or 0) > shapr_file.NEWEST_TESTED_SCHEMA:
+        out.append("NOTE: this Shapr3D saves a newer file format than the tested one. Compare the result with the wish with special care.")
     failed = new.failed_steps()
     if failed:
         out.append(f"WARNING: Shapr3D could not rebuild {', '.join(failed)} with these values. Try other values, starting from the original project.")
-    picture = tmp / "window.png"
+    picture, unchecked = tmp / "window.png", None
     try:
-        app.screenshot(picture)
-        marks_now = app.history_marks(picture)
+        full = tmp / "full.png" if app.WINDOWS else picture  # every pixel, for the small mark; the agent gets at most 1600
+        marks_now = app.history_marks(full, app.screenshot(full, max_width=None)["scale"])
+        if full != picture:
+            app.screenshot(picture)
+        if marks_now is None:
+            unchecked = "the window has too few pixels to recognise red marks in its picture"
+        if app.WINDOWS:  # there only the visible rows of the open History panel show the triangles
+            if not app.step("status").get("history_panel"):
+                marks_now, unchecked = None, "the History panel of Shapr3D is closed"
+            elif Counter(app._composed(s["name"]) for s in rebuilt) - Counter(app.step("history_rows")):
+                unchecked = "the History panel shows only some of the rebuilt steps"
     except app.BridgeError:
         picture = marks_now = None
-        out.append("NOTE: no picture of the window (Screen Recording is not allowed), so sketches that lost their plane cannot be detected. Ask the user to "
-                   "look for red triangles in the History panel.")
+        unchecked = "there is no picture of the window (Screen Recording is not allowed)" if app.MAC else "there is no picture of the window"
+    if unchecked:
+        out.append(f"NOTE: {unchecked}, so sketches that lost their plane may go unnoticed. Ask the user to look for red triangles in the History panel.")
     if marks_now and marks_now > (marks or 0):
         out.append("WARNING: Shapr3D marks at least one step in the History panel with a red triangle, see the picture. A marked sketch lost the face or "
                    "edge it was drawn on; its shape stays, but it no longer follows the changed part. Tell the user.")
     size = lambda m: f"bodies {m['bodies']}, size {m['size_mm']} mm, volume {m['volume_mm3']} mm³"  # noqa: E731
-    if before and all(before[k] == after[k] for k in ("bodies", "volume_mm3", "area_mm2", "min", "max")):
+    if before and not all(d["suppressed"] for d in done) and all(before[k] == after[k] for k in ("bodies", "volume_mm3", "area_mm2", "min", "max")):
         out.append("NOTE: the model did not change. These steps probably do not use this value, for example a startOffset while startType is another option.")
     if before and before["bodies"] != after["bodies"]:
         out.append(f"WARNING: the number of bodies changed from {before['bodies']} to {after['bodies']}. If that is not what the new values mean, Shapr3D rebuilt "
@@ -189,6 +236,7 @@ def change_dimensions(changes, file, tmp):
         out.append(f"before: {size(before)}")
     out.append(f"after:  {size(after)}" + ("" if after["valid"] else "  WARNING: geometry not valid"))
     out.append(f"opened as a new project \"{copy.name}\" with {len(now)} history steps; the original is unchanged")
+    out += filter(None, [made(copy.name)])
     return [text("\n".join(out))] + ([image(picture)] if picture else [])
 
 
@@ -217,7 +265,8 @@ def call(name, a):
             model({"action": "preview", "file": a["file"], "preview": png, "views": a.get("views")})
             return [image(png)]
         if name == "shapr3d_open":
-            return [text(app.open_file(a["file"], a.get("into") or "new"))]
+            r = app.open_file(a["file"], a.get("into") or "new")
+            return [text(r)] + ([text(m)] if r.get("into") == "new project" and (m := made(Path(a["file"]).name)) else [])
         if name == "shapr3d_export":
             r = app.export(a["format"], a["output"], bool(a.get("overwrite")))
             measured = [text(geometry(model({"action": "measure", "file": r["file"]})))] if a["format"] in ("step", "stl", "3mf") else []
@@ -265,7 +314,9 @@ def serve():
                 missing = [k for k in required.get(name, []) if k not in a]
                 if missing:
                     raise ValueError(f"missing argument: {', '.join(missing)}")
-                reply(id_, {"content": call(name, a)})
+                with app.exclusive() if name in USES_APP and (app.MAC or app.WINDOWS) else contextlib.nullcontext():
+                    content = call(name, a)
+                reply(id_, {"content": content})
             except Exception as e:  # a failed tool is a result, not a crash of the server
                 reply(id_, {"content": [text(f"Error: {e}")], "isError": True})
         else:
@@ -275,8 +326,11 @@ def serve():
 # --- command line ---
 def setup():
     sys.stdout.reconfigure(line_buffering=True)
+    if app.WINDOWS:
+        print("Nothing to set up on Windows: the helper is built in and needs no permissions.\n\nLast step, add the bridge to your agent.")
+        return add([])
     if not app.MAC:
-        print("Nothing to set up: controlling the app works on macOS only. Reading .shapr files and modelling work without a setup.")
+        print("Nothing to set up: controlling the app works on macOS and Windows only. Reading .shapr files and modelling work without a setup.")
         return 0
     print("1. Installing the helper app and asking macOS for its permissions…")
     r = app.request_permissions()
@@ -334,6 +388,42 @@ def add(names):
     return failed
 
 
+REPOSITORY = "CzechPrint3D/shapr3d-bridge"
+
+
+def newest_release():
+    """Version of the newest release on GitHub. Only `update` asks; the bridge itself opens no network connection."""
+    import urllib.request
+    request = urllib.request.Request(f"https://api.github.com/repos/{REPOSITORY}/releases/latest", headers={"User-Agent": "shapr3d-bridge"})
+    with urllib.request.urlopen(request, timeout=20) as r:
+        tag = json.load(r)["tag_name"]
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):  # it becomes part of a command
+        raise ValueError(f"unexpected version {tag[:40]!r}")
+    return tag[1:]
+
+
+def update():
+    number = lambda v: tuple(map(int, v.split(".")))  # noqa: E731
+    try:
+        new = newest_release()
+    except (OSError, ValueError, KeyError) as e:
+        print(f"The newest version could not be found out: {e}\nSee https://github.com/{REPOSITORY}/releases", file=sys.stderr)
+        return 1
+    if number(new) <= number(__version__):
+        print(f"{__version__} is the newest version.")
+        return 0
+    command = ["uv", "tool", "install", "--force", f"git+https://github.com/{REPOSITORY}@v{new}"]
+    print(f"Version {new} is out, you have {__version__}. Changes: https://github.com/{REPOSITORY}/releases")
+    if app.WINDOWS or not shutil.which("uv"):  # Windows cannot replace a program that is running, this one included
+        print("Quit your agents" + (" (one that still runs makes the installation fail half way)" if app.WINDOWS else "") + ", then run:\n\n  " + " ".join(command) + "\n  shapr3d-bridge setup")
+        return 0
+    r = subprocess.run(command)
+    if r.returncode:
+        return r.returncode
+    print("\nUpdated. Restart your agents, until then they keep the old version running.")
+    return subprocess.run([own_command(), "setup"]).returncode  # only asks for something when the helper app changed
+
+
 def config():
     command = own_command()
     print("Most agents read a JSON file with an mcpServers section (Claude Desktop, Cursor, Windsurf, Gemini CLI...):\n")
@@ -356,6 +446,11 @@ def cli():
         if what == "status":
             print(json.dumps(app.status(), indent=2, ensure_ascii=False))
             return 0
+        if what == "update":
+            return update()
+        if what == "doctor":
+            from . import doctor
+            return doctor.run()
         if what == "uninstall":
             print("Helper and its permissions removed." if app.uninstall_helper() else "The helper was not installed.")
             return 0
@@ -366,7 +461,7 @@ def cli():
             print("shapr3d-bridge: MCP server for Shapr3D. Your AI agent starts it without arguments.\n"
                   "  setup      install the helper app and allow its macOS permissions\n  add        add the bridge to Claude Code, Codex or OpenCode\n"
                   "  config     show the settings for all other agents\n"
-                  "  status     show what works\n  uninstall  remove the helper app and its permissions\n  version    show the version")
+                  "  status     show the state of Shapr3D and of the helper\n  doctor     check everything and say what to do\n  update     install the newest version\n  uninstall  remove the helper app and its permissions\n  version    show the version")
             return 0 if what in ("", "help", "--help", "-h") else 2
         serve()
         return 0

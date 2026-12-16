@@ -34,8 +34,8 @@ The agent sees the history steps and sketches with exact dimensions. It does not
 The agent writes the new values into a copy of your design and opens it as a new project. Shapr3D then rebuilds everything from the changed step on, and all steps stay
 editable. You get the size and volume before and after, and the names of steps that did not work out.
 
-This works for every length and angle of a step: extrusions, fillets, chamfers, shells, offsets. It does not work yet for dimensions inside sketches, for values that depend on a
-variable, and for adding or removing steps.
+This works for every length and angle of a step: extrusions, fillets, chamfers, shells, offsets. If a value is calculated from a variable, the agent sees the formula and changes
+the variable. It does not work yet for dimensions inside sketches, and for adding or removing steps.
 
 Two things can happen, just as when you change a value by hand. The agent tells you about both:
 
@@ -69,7 +69,23 @@ The agent gets a picture like this of every part it makes, so it can check itsel
 - **Look at the preview** and the measured numbers before you use a part. The agent gets both for everything it makes.
 - **Say "centre" or "edge"** when you give a distance for a hole.
 - **Name your bodies** in Shapr3D. The names survive the export, and "the lid" is clearer than "body 7".
-- **Do not type while it exports.** Shapr3D comes forward for about a second and would catch your keys.
+- **Finish your sketch or tool first.** While one is unfinished, the agent does not export or open anything, so it cannot spoil your work. It tells you what it waits for.
+- **Do not type while it exports.** On the Mac Shapr3D comes forward for about a second and would catch your keys.
+
+## On Windows
+
+The same tools work, with these differences:
+
+- **A new project from a file is made on the dashboard.** If a project is open, the bridge closes it first (Shapr3D saves it by itself, and
+  nothing is chosen for you if it asks something). With an unfinished line or tool it closes nothing and asks you to finish it.
+- **Import and export go through the Windows file dialog**, which the bridge fills in by itself. Shapr3D stays in the background.
+- **Do not minimize Shapr3D** while the agent works with it: Windows pauses minimized Store apps. Covered, narrow (the menus fold away) or
+  partly off the screen is fine.
+- **Keep the History panel open** when you change dimensions. On Windows the red triangles are shown only there; with the panel closed, or
+  with a window too small on the screen to tell, the agent says that it could not check them. The same in a long history, where not all
+  changed steps fit into the panel.
+- **Large projects take time.** Changing a dimension in an open project with 187 steps and 50 bodies took about two minutes (126 seconds), most of
+  it for measuring the bodies before and after. If your agent gives up earlier, allow its tools more time.
 
 ## What it cannot do
 
@@ -81,6 +97,12 @@ The agent gets a picture like this of every part it makes, so it can check itsel
 ## Tested with
 
 Shapr3D 26.230 (Pro plan) on an Apple silicon Mac with macOS 27, in English, German and Japanese, with projects of up to 300 bodies and 188 history steps. Opened: STEP, STL, 3MF, IGES, Parasolid,
-DXF and `.shapr`. Reading and modelling are also tested on Intel Macs with macOS 15 and 26, on Windows and on Linux.
+DXF and `.shapr`. Also in full screen, in dark mode, with projects in inches, and with variables, suppressed steps, mirrors and patterns. Reading and modelling are also tested on
+Intel Macs with macOS 15 and 26 and on Linux.
+
+On Windows: Shapr3D 26.231 from the Microsoft Store on Windows 11, in English, at 150 % display scale, with the window maximized, narrow,
+wide and low, and partly off the screen, with a project in inches and one with 187 history steps. Other languages and display scales are not tested in the app yet.
+
+Not tested anywhere: the free Shapr3D plan, working offline, Windows 10.
 
 Something missing? [Tell us](https://github.com/CzechPrint3D/shapr3d-bridge/issues), above all if you have an Intel Mac or the free plan.

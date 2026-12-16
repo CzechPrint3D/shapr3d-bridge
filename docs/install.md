@@ -8,6 +8,8 @@
 
 ## Requirements
 
+### Mac
+
 | You need | |
 |---|---|
 | Mac | macOS 14 or newer, Apple silicon or Intel |
@@ -15,12 +17,31 @@
 | uv | [docs.astral.sh/uv](https://docs.astral.sh/uv/), with Homebrew: `brew install uv`. It brings the right Python by itself |
 | Space | about 530 MB, most of it is the CAD kernel |
 
-Reading `.shapr` files, modelling and measuring also work on Windows and Linux. Controlling the app does not.
+### Windows
+
+| You need | |
+|---|---|
+| Windows | Windows 11. Windows 10 is not tested |
+| Shapr3D | from the Microsoft Store, signed in |
+| uv and git | `winget install astral-sh.uv` and `winget install Git.Git` |
+
+The commands are the same as on a Mac. `shapr3d-bridge setup` has nothing to allow there: the helper is a PowerShell script that comes with the bridge and uses UI
+Automation, without administrator rights. Keep Shapr3D open and not minimized while the agent works with it, Windows pauses minimized Store apps.
+
+**Windows on ARM** (Snapdragon): the CAD kernel does not exist for it, so a normal installation fails. The x64 Python, which Windows emulates, may work but is not
+tested: add `--python cpython-3.12-windows-x86_64` to the install command.
+
+**Company computers** can forbid PowerShell scripts for everybody. Then reading files and modelling work, controlling the app does not, and
+`shapr3d-bridge doctor` says so.
+
+### Linux
+
+Reading `.shapr` files, modelling and measuring work. There is no Shapr3D to control.
 
 ## Install and set up
 
 ```sh
-uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.2.1
+uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.0
 ```
 
 If the command `shapr3d-bridge` is not found afterwards, run `uv tool update-shell` and open a new terminal.
@@ -84,8 +105,15 @@ For other agents that read skills, copy the folder [`skills/shapr3d`](../skills/
 
 ## Update
 
-Install the new version with `uv tool install --force` and the new version number, then run `shapr3d-bridge setup` again. If the helper app changed, it asks
-for the permissions once more; the [changes](../CHANGELOG.md) say so.
+```sh
+shapr3d-bridge update
+```
+
+It asks GitHub for the newest release and installs it. If the helper app changed, macOS asks for the permissions once more; the [changes](../CHANGELOG.md)
+say so. On Windows a running program cannot be replaced, so quit your agents first; the command prints the line to copy.
+If an agent was still running, the installation stops with "access denied" and the bridge is broken until you quit it and run the same line again.
+
+Coming from 0.2 or older, which do not know `update` yet: run the install command above with `--force` added, then `shapr3d-bridge setup`.
 
 **Restart your agent afterwards.** Until then it keeps the old version running. Quit Claude Desktop completely; for OpenCode run `opencode service restart`.
 
