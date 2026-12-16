@@ -1,0 +1,420 @@
+"""Read .shapr files (Shapr3D) without the app. Standard library only, so it works on every system.
+
+A .shapr file is a ZIP with an SQLite database called `workspace`. The format is not documented by Shapr3D and can change.
+The file is never modified. Parameter names per operation come from unfernandito/shapr3d-mcp, see THIRD_PARTY_LICENSES.md.
+"""
+import contextlib
+import json
+import math
+import sqlite3
+import struct
+import tempfile
+import zipfile
+from pathlib import Path
+
+PARAMETERS = json.loads((Path(__file__).parent / "data" / "operation_parameters.json").read_text(encoding="utf-8"))
+NEWEST_TESTED_SCHEMA = 343000  # Shapr3D 26.230
+NAMED_PARAMETERS_SINCE = 203000
+CURVES = {0: "line", 1: "arc", 2: "circle", 3: "spline", 5: "ellipse"}
+MAX_DATABASE = 2 * 1024**3  # bytes; with the ratio below it protects the disk from a file that unpacks to something huge
+MAX_RATIO = 100  # real designs shrink about 4 times
+MAX_LINES = 400  # parameters or curves listed for one item
+OBJECT = "body or plane"  # the tree does not tell them apart and keeps removed ones
+
+_NUMBERS = {0xCA: ">f", 0xCB: ">d", 0xCC: ">B", 0xCD: ">H", 0xCE: ">I", 0xCF: ">Q",
+            0xD0: ">b", 0xD1: ">h", 0xD2: ">i", 0xD3: ">q"}
+_SIZED = {0xD9: 1, 0xDA: 2, 0xDB: 4, 0xC4: 1, 0xC5: 2, 0xC6: 4}
+
+
+def msgpack(b, i=0):
+    """Minimal MessagePack decoder: returns (value, position after it)."""
+    t = b[i]
+    i += 1
+    if t < 0x80:
+        return t, i
+    if t >= 0xE0:
+        return t - 256, i
+    if t < 0x90:
+        return _map(b, i, t & 15)
+    if t < 0xA0:
+        return _array(b, i, t & 15)
+    if t < 0xC0:
+        n = t & 31
+        return b[i:i + n].decode("utf-8", "replace"), i + n
+    if t in (0xC0, 0xC2, 0xC3):
+        return {0xC0: None, 0xC2: False, 0xC3: True}[t], i
+    if t in _NUMBERS:
+        n = struct.calcsize(_NUMBERS[t])
+        return struct.unpack(_NUMBERS[t], b[i:i + n])[0], i + n
+    if t in _SIZED:
+        n = _SIZED[t]
+        size = int.from_bytes(b[i:i + n], "big")
+        s = b[i + n:i + n + size]
+        return (s.decode("utf-8", "replace") if t >= 0xD9 else s), i + n + size
+    if t in (0xDC, 0xDD):
+        n = 2 if t == 0xDC else 4
+        return _array(b, i + n, int.from_bytes(b[i:i + n], "big"))
+    if t in (0xDE, 0xDF):
+        n = 2 if t == 0xDE else 4
+        return _map(b, i + n, int.from_bytes(b[i:i + n], "big"))
+    raise ValueError(f"unknown MessagePack code {t:#x}")
+
+
+def _array(b, i, n):
+    out = []
+    for _ in range(n):
+        v, i = msgpack(b, i)
+        out.append(v)
+    return out, i
+
+
+def _map(b, i, n):
+    out = {}
+    for _ in range(n):
+        k, i = msgpack(b, i)
+        out[str(k)], i = msgpack(b, i)
+    return out, i
+
+
+def _bytes(x):
+    return b"" if x is None else x if isinstance(x, bytes) else str(x).encode("utf-8")
+
+
+def _text(x):
+    return _bytes(x).decode("utf-8", "replace")
+
+
+def _name(x):
+    """A name from the file in one line, without control characters, so it cannot pretend to be part of our output."""
+    return "".join(c if c.isprintable() else " " for c in _text(x))[:200].strip()
+
+
+def _mm(x):
+    return round(x * 1000, 6) + 0.0
+
+
+@contextlib.contextmanager
+def _database(path):
+    p = Path(path).expanduser()
+    if not p.is_file():
+        raise FileNotFoundError(f"file not found: {p}")
+    if not zipfile.is_zipfile(p):
+        raise ValueError(f"{p.name} is not a valid .shapr file (not a ZIP archive)")
+    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-") as d:
+        with zipfile.ZipFile(p) as z:
+            if "workspace" not in z.namelist():
+                raise ValueError(f"{p.name} does not contain a design database (workspace)")
+            w = z.getinfo("workspace")
+            if w.file_size > MAX_DATABASE or w.file_size > 50e6 and w.file_size > MAX_RATIO * w.compress_size:
+                raise ValueError(f"the design database in {p.name} is too large")
+            z.extract("workspace", d)
+        c = sqlite3.connect((Path(d) / "workspace").as_uri() + "?mode=ro&immutable=1", uri=True)
+        c.execute("pragma trusted_schema=off")  # the file can come from anyone
+        try:
+            yield c
+        finally:
+            c.close()
+
+
+class Design:
+    """Content of a .shapr file, held in memory, in millimetres and degrees."""
+
+    def __init__(self, path):
+        self.path = str(Path(path).expanduser())
+        with _database(path) as c:
+            q = lambda s: c.execute(s).fetchall()  # noqa: E731
+            tables = {r[0] for r in q("select name from sqlite_master where type='table'")}
+            has = tables.__contains__
+            self.settings = {_text(k): v for k, v in q("select SettingName,SettingValue from Settings")} if has("Settings") else {}
+            self.schema = self._int("SchemaVersion")
+            self.nodes = {}
+            if has("HistoryTreeNodes"):
+                for i, t, p in q("select HistoryTreeNodeID,HistoryTreeNodeType,Properties from HistoryTreeNodes"):
+                    p = _bytes(p)
+                    self.nodes[i] = (t, json.loads(p) if p[:1] == b"{" else msgpack(p)[0])
+            self.sketches = {}
+            if has("SketchControllers"):
+                for r in q("select SketchID,Name,IsHidden,PlaneCenterX,PlaneCenterY,PlaneCenterZ,PlaneNormX,PlaneNormY,"
+                           "PlaneNormZ,PlaneUDirX,PlaneUDirY,PlaneUDirZ from SketchControllers order by OrderInList"):
+                    self.sketches[r[0]] = {"id": r[0], "name": _name(r[1]), "hidden": bool(r[2]),
+                                           "origin_mm": [_mm(x or 0) for x in r[3:6]],
+                                           "normal": [round(x or 0, 6) + 0.0 for x in r[6:9]],
+                                           "x_axis": [round(x or 0, 6) + 0.0 for x in r[9:12]], "curves": []}
+            if has("SketchCurves"):
+                for cid, sid, data in q("select CurveID,SketchID,Data from SketchCurves order by CurveID"):
+                    if sid in self.sketches:
+                        self.sketches[sid]["curves"].append(curve(cid, data))
+            # Body names hang on history steps, not on the ids in the tree, so only a list is possible.
+            self.body_names = sorted({_name(r[0]) for r in q("select Data from Metadata where MetadataTypeID=0")}) if has("Metadata") else []
+            self.folders = {}
+            if has("HistoryFolders"):
+                for fid, name, hidden, kids in q("select FolderID,FolderName,Hidden,NamedChildren from HistoryFolders"):
+                    try:
+                        elements = json.loads(_text(kids) or "{}").get("elements") or []
+                    except ValueError:
+                        elements = []
+                    self.folders[_folder_key(fid)] = {"name": _name(name), "hidden": bool(hidden), "elements": elements}
+            self._hide_by_folder()
+            self.drawings = [_name(r[0]) for r in q("select Title from Drawings")] if has("Drawings") else []
+            self.images = q("select count(*) from Images")[0][0] if has("Images") else 0
+            try:
+                self.suppressed = set(json.loads(_text(self.settings.get("HistorySuppressedNodes")) or "{}").get("nodes") or [])
+            except ValueError:
+                self.suppressed = set()
+
+    def _int(self, key):
+        v = self.settings.get(key)
+        try:
+            return v if isinstance(v, int) else int(_text(v))
+        except (TypeError, ValueError):
+            return None
+
+    def step(self, i):
+        node = self.nodes.get(i)
+        if not node or node[0] != 2:
+            return None
+        v = node[1]
+        if isinstance(v, dict):
+            name, op, params = v.get("stepName"), v.get("functionName"), v.get("parameters") or []
+        else:
+            k = next((k for k in range(len(v) - 1) if isinstance(v[k], str) and isinstance(v[k + 1], str)), None)
+            if k is None:
+                return None
+            name, op = v[k], v[k + 1]
+            params = v[k + 2] if len(v) > k + 2 and isinstance(v[k + 2], list) else []
+        names = PARAMETERS.get(op, []) if (self.schema or 0) >= NAMED_PARAMETERS_SINCE else []
+        out = []
+        for n, pid in enumerate(params):
+            known = names[n] if n < len(names) else {}
+            h = value(self.nodes.get(int(pid), (None, None))[1])
+            if "values" in known and "option" in h:
+                h["meaning"] = known["values"].get(str(h["option"]))
+            out.append({"name": known.get("label") or known.get("name") or f"#{n}", **h})
+        return {"id": i, "name": _name(name), "operation": _name(op), "suppressed": i in self.suppressed, "parameters": out}
+
+    def history(self):
+        ids = []
+        for t, v in self.nodes.values():
+            if t == 0:
+                ids = next((x for x in (v.values() if isinstance(v, dict) else v) if isinstance(x, list)), [])
+                break
+        return [s for s in (self.step(int(i)) for i in ids) if s]
+
+    def _hide_by_folder(self):
+        """A hidden folder hides everything inside; the sketch itself does not say so."""
+        todo, done = [k for k, f in self.folders.items() if f["hidden"]], set()
+        while todo:
+            key = todo.pop()
+            if key in done or key not in self.folders:
+                continue
+            done.add(key)  # every folder once: a hostile file can link folders in circles or in ever wider trees
+            for e in self.folders[key]["elements"]:
+                i = _element_id(e)
+                if e.get("type") == 0:
+                    todo.append(i)
+                elif e.get("type") == 2 and i.isdigit() and int(i) in self.sketches:
+                    self.sketches[int(i)]["hidden"] = True
+
+    def tree(self):
+        nested = {_element_id(e) for f in self.folders.values() for e in f["elements"] if e.get("type") == 0}
+        roots = [k for k, f in self.folders.items() if f["name"] == "root"] or [k for k in self.folders if k not in nested]
+        seen = set()
+        return [x for k in roots for x in self._branch(k, seen)]
+
+    def _branch(self, key, seen):
+        if key in seen or key not in self.folders:
+            return []
+        seen.add(key)
+        out = []
+        for e in self.folders[key]["elements"]:
+            t, i = e.get("type"), _element_id(e)
+            if t == 0 and i in self.folders:
+                f = self.folders[i]
+                out.append({"kind": "folder", "name": f["name"], "hidden": f["hidden"], "content": self._branch(i, seen)})
+            elif t == 2 and i.isdigit() and int(i) in self.sketches:
+                s = self.sketches[int(i)]
+                out.append({"kind": "sketch", "name": s["name"], "id": s["id"], "hidden": s["hidden"]})
+            elif t == 6:
+                out.append({"kind": OBJECT})
+            else:
+                out.append({"kind": {5: "image"}.get(t, f"other item ({t})")})
+        return out
+
+
+def _element_id(e):
+    return str(e.get("id", "")).lower()
+
+
+def _folder_key(fid):
+    """Folder ids are 16 raw bytes or text in the table, but plain hex in references."""
+    if isinstance(fid, bytes):
+        try:
+            s = fid.decode("ascii")
+        except UnicodeDecodeError:
+            return fid.hex()
+        if len(fid) == 16 and not s.isprintable():
+            return fid.hex()
+        fid = s
+    return str(fid).lower().replace("-", "")
+
+
+def value(v):
+    """One parameter of a history step: [[[tag, payload]]] -> dict with units."""
+    try:
+        tagged = v[0][0]
+        tag, payload = tagged[0], (tagged[1] if len(tagged) > 1 else None)
+    except (TypeError, IndexError, KeyError):
+        return {"raw": v}
+    try:
+        if tag == 12:
+            unit, si = payload
+            if unit[0] == 1:
+                return {"mm": _mm(si)}
+            if unit[0] == 2:
+                return {"deg": round(math.degrees(si), 6) + 0.0}
+            return {"si_value": si, "unit": unit}
+        if tag == 1:
+            return {"bool": bool(payload)}
+        if tag == 2:
+            return {"option": payload}
+        if tag == 9:
+            return {"references": len(payload) if isinstance(payload, list) else 0}
+        if tag == 10:
+            return {"sketch_id": payload}
+        if tag in (7, 11):
+            return {"reference": payload}
+        if tag == 0:
+            return {"empty": True}
+        if tag == 6:
+            return {"position_mm": [_mm(x) for x in payload[0]], "directions": payload[1:]}
+    except (TypeError, IndexError, ValueError):
+        pass
+    return {"raw": tagged}
+
+
+def curve(cid, data):
+    """A sketch curve in sketch coordinates (mm)."""
+    try:
+        d = json.loads(_text(data))
+    except ValueError:
+        return {"id": cid, "type": "unreadable"}
+    pt = lambda b: [_mm(b["x"]), _mm(b["y"])]  # noqa: E731
+    k = {"id": cid, "type": CURVES.get(d.get("type"), f"type {d.get('type')}")}
+    try:
+        if d["type"] == 0:
+            a, b = pt(d["start"]), pt(d["end"])
+            k.update({"from": a, "to": b, "length_mm": round(math.dist(a, b), 6)})
+        elif d["type"] == 1:
+            s, a, b = pt(d["center"]), pt(d["start"]), pt(d["end"])
+            k.update({"center": s, "from": a, "to": b, "radius_mm": round(math.dist(s, a), 6)})
+        elif d["type"] == 2:
+            k.update({"center": pt(d["center"]), "radius_mm": _mm(d["radius"]), "diameter_mm": _mm(2 * d["radius"])})
+        elif d["type"] == 3:
+            k.update({"degree": d.get("degree"), "control_points": [pt(b) for b in d["controlPoints"]]})
+        elif d["type"] == 5:
+            k.update({"center": pt(d["center"]), "major_radius_mm": _mm(d["majorRadius"]), "minor_radius_mm": _mm(d["minorRadius"]),
+                      "direction": [d["direction"]["x"], d["direction"]["y"]]})
+        else:
+            k["raw"] = d
+    except (KeyError, TypeError):
+        k["raw"] = d
+    return k
+
+
+def _value_text(p):
+    n = p["name"]
+    if "mm" in p:
+        return f"{n}={p['mm']:g} mm"
+    if "deg" in p:
+        return f"{n}={p['deg']:g}°"
+    if p.get("meaning"):
+        return f"{n}={p['meaning']}"
+    if "option" in p:
+        return f"{n}=option {p['option']}"
+    if "bool" in p:
+        return f"{n}={'yes' if p['bool'] else 'no'}"
+    if "references" in p:
+        return f"{n}: {p['references']} item(s)"
+    if "position_mm" in p:
+        return f"{n}: position {p['position_mm']} mm"
+    if "sketch_id" in p:
+        return f"{n}: sketch {p['sketch_id']}"
+    return None
+
+
+def overview(d, title=None, max_steps=150, max_items=200):
+    version = _name(d.settings.get("Latest_ParasolidVersion") or d.settings.get("Create_ParasolidVersion"))
+    everything = d.history()
+    marker = next((k for k, x in enumerate(everything) if x["operation"] == "UserBreakpoint"), None)
+    steps = [x for x in everything if x["operation"] != "UserBreakpoint"]
+    out = [f"Design: {title or d.path}",
+           f"Format: schema {d.schema}, Parasolid {version or '?'}; created {_name(d.settings.get('Create_Date')) or '?'}, "
+           f"saved {_name(d.settings.get('Persistence_SaveTimestamp')) or '?'}"]
+    if (d.schema or 0) > NEWEST_TESTED_SCHEMA:
+        out.append(f"NOTE: newer format than the tested one ({NEWEST_TESTED_SCHEMA}); treat parameter names with care.")
+    elif (d.schema or 0) < NAMED_PARAMETERS_SINCE:
+        out.append("NOTE: older format; step parameters have no names.")
+    folders, lines = 0, []
+
+    def walk(items, indent):
+        nonlocal folders
+        unnamed = {}
+        for x in items:
+            folders += x["kind"] == "folder"
+            if "name" not in x:
+                unnamed[x["kind"]] = unnamed.get(x["kind"], 0) + 1
+                continue
+            lines.append("  " * indent + f"- {x['kind']}: {x['name']}" + (f" [id {x['id']}]" if "id" in x else "")
+                         + (" (hidden)" if x.get("hidden") else ""))
+            walk(x.get("content") or [], indent + 1)
+        lines.extend("  " * indent + f"- {k}: {n}x" for k, n in unnamed.items())
+
+    walk(d.tree(), 0)
+    out.append(f"Content: {len(d.sketches)} sketches, {folders} folders, {len(d.drawings)} drawings, {d.images} images, "
+               f"{len(steps)} history steps. The exact bodies are only known from a STEP export.")
+    if d.body_names:
+        out.append(f"Body names used in the history: {', '.join(d.body_names[:60])}" + (" …" if len(d.body_names) > 60 else ""))
+    out += ["", "ITEMS"] + lines[:max_items] + ([f"… and {len(lines) - max_items} more"] if len(lines) > max_items else [])
+    out += ["", "HISTORY"]
+    for k in steps[:max_steps]:
+        sizes = [r for p in k["parameters"] if p.get("mm") or p.get("deg") or p.get("meaning") if (r := _value_text(p))]
+        out.append(f"{k['id']}: {k['name']} ({k['operation']})" + (" SUPPRESSED" if k["suppressed"] else "")
+                   + (": " + ", ".join(sizes) if sizes else ""))
+    if len(steps) > max_steps:
+        out.append(f"… and {len(steps) - max_steps} more steps")
+    if marker is not None and marker < len(everything) - 1:
+        out.append(f"The history is rolled back: the marker is after step {marker} of {len(steps)}.")
+    if d.sketches:
+        out += ["", "SKETCHES"]
+        for s in d.sketches.values():
+            kinds = {}
+            for k in s["curves"]:
+                kinds[k["type"]] = kinds.get(k["type"], 0) + 1
+            out.append(f"{s['id']}: {s['name']}{' (hidden)' if s['hidden'] else ''}, origin {s['origin_mm']} mm, normal {s['normal']}, "
+                       "curves: " + (", ".join(f"{n}x {k}" for k, n in kinds.items()) or "none"))
+    if d.drawings:
+        out += ["", "DRAWINGS: " + ", ".join(v or "(untitled)" for v in d.drawings)]
+    return "\n".join(out)
+
+
+def details(d, item):
+    """Everything known about one history step or sketch, found by id or exact name."""
+    item = str(item).strip()
+    steps, sketches = d.history(), list(d.sketches.values())
+    hits = [x for x in steps + sketches if str(x["id"]) == item] or [x for x in steps + sketches if (x["name"] or "").lower() == item.lower()]
+    if not hits:
+        raise ValueError(f'no step or sketch "{item}" in this design; the overview lists the ids')
+    out = []
+    for x in hits:
+        if "parameters" in x:
+            out.append(f"history step {x['id']}: {x['name']} ({x['operation']})" + (" SUPPRESSED" if x["suppressed"] else ""))
+            out += ["- " + (_value_text(p) or f"{p['name']}: " + json.dumps({k: v for k, v in p.items() if k != "name"}, ensure_ascii=False))
+                    for p in x["parameters"][:MAX_LINES]]
+        else:
+            out.append(f"sketch {x['id']}: {x['name']}" + (" (hidden)" if x["hidden"] else ""))
+            out.append(f"origin {x['origin_mm']} mm, normal {x['normal']}, x axis {x['x_axis']}; curves are in the sketch plane (mm)")
+            out += [f"- {k['type']} {k['id']}: " + json.dumps({a: b for a, b in k.items() if a not in ("id", "type")}, ensure_ascii=False)
+                    for k in x["curves"][:MAX_LINES]]
+            if len(x["curves"]) > MAX_LINES:
+                out.append(f"… and {len(x['curves']) - MAX_LINES} more curves")
+    return "\n".join(out)

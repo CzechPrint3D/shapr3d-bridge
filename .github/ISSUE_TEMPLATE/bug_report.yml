@@ -1,0 +1,38 @@
+name: Something does not work
+description: Report a problem with the bridge
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Please leave out private designs, names and file paths.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `shapr3d-bridge status`
+      description: It lists the titles of your open Shapr3D windows. Remove them if they are private.
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: macOS version and Mac
+      placeholder: macOS 15.6, Intel
+    validations:
+      required: true
+  - type: input
+    id: plan
+    attributes:
+      label: Shapr3D plan and language of the app
+      placeholder: Free, English
+  - type: input
+    id: agent
+    attributes:
+      label: AI agent
+      placeholder: Claude Code, Codex, Cursor...

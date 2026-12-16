@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shapr3d-bridge"
+version = "0.1.0"
+description = "Unofficial MCP server that connects AI agents to Shapr3D on macOS: read designs, create and edit parts via STEP, open, export, screenshot."
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
+keywords = ["shapr3d", "mcp", "cad", "step", "build123d", "ai-agents"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+]
+dependencies = ["build123d>=0.14,<0.15", "numpy>=2,<3", "pillow>=10", "trimesh>=4", "networkx", "lxml"]  # trimesh needs the last two for 3MF
+
+[project.urls]
+Homepage = "https://github.com/CzechPrint3D/shapr3d-bridge"
+Issues = "https://github.com/CzechPrint3D/shapr3d-bridge/issues"
+
+[project.scripts]
+shapr3d-bridge = "shapr3d_bridge.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shapr3d_bridge"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "helper", "tests", "README.md", "LICENSE", "THIRD_PARTY_LICENSES.md"]

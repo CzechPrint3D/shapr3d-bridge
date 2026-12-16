@@ -1,0 +1,29 @@
+{
+  "name": "shapr3d",
+  "version": "0.1.0",
+  "description": "Unofficial bridge to Shapr3D on macOS: read designs, create and edit parts via STEP, open, export, screenshot.",
+  "author": {
+    "name": "Czech Print 3D",
+    "url": "https://github.com/CzechPrint3D"
+  },
+  "license": "MIT",
+  "keywords": [
+    "shapr3d",
+    "cad",
+    "step",
+    "mcp"
+  ],
+  "homepage": "https://github.com/CzechPrint3D/shapr3d-bridge",
+  "repository": "https://github.com/CzechPrint3D/shapr3d-bridge",
+  "icon": ".claude-plugin/icon.png",
+  "mcpServers": {
+    "shapr3d": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "${CLAUDE_PLUGIN_ROOT}",
+        "shapr3d-bridge"
+      ]
+    }
+  }
+}

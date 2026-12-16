@@ -1,0 +1,13 @@
+{
+  "name": "shapr3d-bridge",
+  "owner": {
+    "name": "Czech Print 3D"
+  },
+  "plugins": [
+    {
+      "name": "shapr3d",
+      "source": "./",
+      "description": "Unofficial bridge to Shapr3D on macOS for AI agents."
+    }
+  ]
+}
