@@ -42,6 +42,7 @@ PATTERNS = {
 # Allowed matches (documentation placeholders, attribution lines).
 ALLOW = [
     re.compile(r"noreply@anthropic\.com"),
+    re.compile(r"\b369857827\+[A-Za-z0-9-]+@users\.noreply\.github\.com\b"),  # public no-reply address of this account
     re.compile(r"[A-Za-z0-9._%+-]+@(?:example\.(?:com|org|net)|[A-Za-z0-9.-]+\.invalid)\b"),
     re.compile(r"/Users/(?:you|user|USERNAME|name)\b"),
     re.compile(r"/home/(?:you|user|USERNAME|name)\b"),
