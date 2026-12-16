@@ -32,7 +32,7 @@ You need [Shapr3D](https://www.shapr3d.com) on a Mac (macOS 14 or newer) or on W
 **1. Install**
 
 ```sh
-uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.0
+uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1
 ```
 
 **2. Set it up.** On a Mac this opens the right pages of System Settings and waits until you allow the helper app. On Windows nothing has to be allowed.

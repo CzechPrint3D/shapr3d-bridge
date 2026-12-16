@@ -70,6 +70,7 @@ The agent gets a picture like this of every part it makes, so it can check itsel
 - **Say "centre" or "edge"** when you give a distance for a hole.
 - **Name your bodies** in Shapr3D. The names survive the export, and "the lid" is clearer than "body 7".
 - **Finish your sketch or tool first.** While one is unfinished, the agent does not export or open anything, so it cannot spoil your work. It tells you what it waits for.
+- **Keep the Mac unlocked** while the agent works with Shapr3D. Reading files and modelling also work when it is locked.
 - **Do not type while it exports.** On the Mac Shapr3D comes forward for about a second and would catch your keys.
 
 ## On Windows

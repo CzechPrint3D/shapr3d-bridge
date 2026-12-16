@@ -41,7 +41,7 @@ Reading `.shapr` files, modelling and measuring work. There is no Shapr3D to con
 ## Install and set up
 
 ```sh
-uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.0
+uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1
 ```
 
 If the command `shapr3d-bridge` is not found afterwards, run `uv tool update-shell` and open a new terminal.

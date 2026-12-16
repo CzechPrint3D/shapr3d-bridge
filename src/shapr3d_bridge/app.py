@@ -255,6 +255,8 @@ def newer_than_tested(version):
 
 
 def _with_version_note(out):
+    if _locked():
+        out["locked"] = True
     if newer_than_tested(out["shapr3d_version"]):
         out["note"] = (f"This Shapr3D is newer than the one the bridge was tested with ({TESTED_VERSION[0]}.{TESTED_VERSION[1]}). If something fails, let the user "
                        "run `shapr3d-bridge doctor` and look for an update of the bridge.")
@@ -337,6 +339,7 @@ def open_file(path, into="new"):
     if into not in ("new", "current"):
         raise BridgeError("into has to be new or current")
     _app_control()
+    _refuse_locked()
     if WINDOWS:
         return _open_windows(p, into)
     s = step("status") if HELPER.exists() else {"accessibility": False}
@@ -515,6 +518,24 @@ def _tool_in_use():
     return all(word in seen for word in _mac_words(General__cancel="Cancel", General__done="Done"))
 
 
+def _locked():
+    """Whether the screen of the Mac is locked, or another user is at it. macOS then gives no pictures of windows and Shapr3D disables its menus."""
+    if not MAC:
+        return False
+    try:
+        r = subprocess.run(["/usr/sbin/ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, timeout=10)
+        mine = [u for u in plistlib.loads(r.stdout).get("IOConsoleUsers") or [] if u.get("kCGSSessionUserIDKey") == os.getuid()]
+    except (subprocess.TimeoutExpired, plistlib.InvalidFileException, ValueError, OSError):
+        return False
+    return bool(mine) and all(u.get("CGSSessionScreenIsLocked") or not u.get("kCGSSessionOnConsoleKey", True) for u in mine)
+
+
+def _refuse_locked():
+    if _locked():
+        raise BridgeError("the Mac is locked, and then Shapr3D cannot be controlled. Nothing was changed. Ask the user to unlock it, then try again. Reading .shapr "
+                          "files, modelling and measuring work meanwhile", "locked")
+
+
 def _refuse_unfinished(what):
     """Before anything is pressed: Shapr3D leaves an unfinished tool without asking. On Windows its values are lost, on the Mac they are confirmed."""
     end = time.time() + 2  # on Windows the back button can be off for a moment while the app works
@@ -576,6 +597,7 @@ def export(fmt, output, overwrite=False, timeout=120):
         p = p.with_name(p.name + ext)
     if p.exists() and not overwrite:
         raise BridgeError(f"{p} already exists; choose another name or pass overwrite=true")
+    _refuse_locked()
     s = step("status")
     if not s["running"]:
         raise BridgeError("Shapr3D is not running")
@@ -658,6 +680,7 @@ def screenshot(path, max_width=1600):
 
     max_width=None keeps every pixel, for history_marks. The macOS helper always limits the width to 1600, so wide windows are scaled down there.
     """
+    _refuse_locked()
     out = step("screenshot", path=str(Path(path).expanduser().resolve()), **({"max_width": max_width} if WINDOWS else {}))
     if MAC:
         try:  # the size of a window needs no permission
@@ -718,6 +741,8 @@ def labels():
 
 def menu(path=None, action=None):
     """List a menu (path), or perform an action: undo, redo, close_project, or an item of the View menu given by its path."""
+    if action:
+        _refuse_locked()
     if action == "view":
         return step("menu", path=path or [])
     if action:

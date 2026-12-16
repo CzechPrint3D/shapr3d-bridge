@@ -289,6 +289,36 @@ def check_focus(d):
         app._run_helper, app.time.sleep, app._sketching = original, sleep, sketching
 
 
+def check_locked(d):
+    """A locked Mac is named as the reason right away, and nothing is pressed."""
+    from shapr3d_bridge import app
+    if not app.MAC:
+        return
+    import plistlib
+    check("this Mac is not locked while somebody runs the test", app._locked() is False)
+    run, helper, calls = app.subprocess.run, app._run_helper, []
+    def ioreg(**more):
+        users = {"IOConsoleUsers": [{"kCGSSessionUserIDKey": os.getuid(), "kCGSSessionOnConsoleKey": True, **more}, {"kCGSSessionUserIDKey": 99999}]}
+        return lambda command, **k: subprocess.CompletedProcess(command, 0, plistlib.dumps(users), b"") if "ioreg" in command[0] else run(command, **k)
+    part = d / "part.step"
+    part.write_text("only its name matters here")
+    try:
+        app._run_helper = lambda step: calls.append(step) or {"steps": [{}]}
+        for state, more in {"locked": {"CGSSessionScreenIsLocked": True}, "used by another user": {"kCGSSessionOnConsoleKey": False}}.items():
+            app.subprocess.run = ioreg(**more)
+            for name, action in {"export": lambda: app.export("step", "none.step"), "open": lambda: app.open_file(part), "screenshot": lambda: app.screenshot("x.png"),
+                                 "undo": lambda: app.menu(action="undo")}.items():
+                try:
+                    action()
+                    check(f"{name} on a Mac that is {state}", False)
+                except app.BridgeError as e:
+                    check(f"{name} on a Mac that is {state}", e.code == "locked" and not calls, (e, calls))
+        app.subprocess.run = ioreg()
+        check("an unlocked Mac is not refused", app._locked() is False)
+    finally:
+        app.subprocess.run, app._run_helper = run, helper
+
+
 def check_blocked_scripts():
     """Windows where PowerShell may not run scripts: the user gets a reason, not the output of PowerShell. Simulated in single processes, no setting changes."""
     if sys.platform != "win32":
@@ -430,6 +460,7 @@ with tempfile.TemporaryDirectory() as d:
         check_history_changes(d, samples)
         check_focus(d)
         check_blocked_scripts()
+        check_locked(d)
         check_details(d)
         check_scales(d)
         check_window_sizes(d)

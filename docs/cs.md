@@ -18,7 +18,7 @@ Potřebuješ Shapr3D na Macu (macOS 14 nebo novější) nebo ve Windows 11 a pro
 1. Nainstaluj most:
 
    ```sh
-   uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.0
+   uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1
    ```
 
 2. Dokonči nastavení. Na Macu příkaz otevře správné stránky Nastavení a počká, až povolíš pomocnou aplikaci. Ve Windows se nic povolovat nemusí:

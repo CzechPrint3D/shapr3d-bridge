@@ -1,6 +1,6 @@
 {
   "name": "shapr3d",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Unofficial bridge to Shapr3D on macOS and Windows: read designs, change dimensions with the history kept, model parts, open, export, screenshot.",
   "author": {
     "name": "Czech Print 3D",

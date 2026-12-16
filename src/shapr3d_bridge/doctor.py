@@ -78,6 +78,9 @@ def checks():
     old = _old_processes()
     if old:
         yield "running agents", False, f"{len(old)} agent(s) still use an older version of the bridge (process {', '.join(map(str, old))}): restart them"
+    if s.get("locked"):
+        yield "app control", None, "the Mac is locked; unlock it and run the doctor again"
+        return
     if not s.get("running"):
         yield "app control", None, "Shapr3D is not running; start it, open any project and run the doctor again to check menus and files"
         return

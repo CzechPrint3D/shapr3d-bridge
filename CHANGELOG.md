@@ -1,5 +1,11 @@
 # Changes
 
+## 0.3.1
+
+- When the Mac is locked, the agent says so at once instead of waiting 25 seconds and naming a wrong reason.
+
+The macOS helper app is the same, so its permissions stay valid.
+
 ## 0.3.0
 
 **Windows.** The agent can control Shapr3D on Windows 11 too: open, export, screenshot, menus and changed dimensions. No permissions and no administrator rights are needed.
