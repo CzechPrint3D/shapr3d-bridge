@@ -15,6 +15,7 @@ shapr3d-bridge status
 | "the file was not found" after an export | Allow your agent or terminal to read Downloads, Desktop and Documents in Privacy & Security > Files and Folders. |
 | "a dialog is open in Shapr3D" | Close the dialog in the app. The bridge leaves your dialogs alone. |
 | "the import could not be verified" | Look into Shapr3D before you try again, the part may already be there. |
+| "Shapr3D does not offer this export now" | Do not click or type for a few seconds and try again: Shapr3D needs to be in front for a moment. |
 | A format cannot be exported | Some formats depend on your Shapr3D plan. SVG needs a visible sketch, PDF a drawing. |
 
 Still stuck? [Open an issue](https://github.com/CzechPrint3D/shapr3d-bridge/issues/new/choose) with the output of `shapr3d-bridge status`. Issues are public, so leave out private

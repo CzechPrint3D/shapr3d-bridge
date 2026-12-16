@@ -6,13 +6,15 @@
   <a href="docs/install.md">Install</a> ·
   <a href="docs/guide.md">Guide</a> ·
   <a href="docs/tools.md">Tools</a> ·
+  <a href="docs/local-ai.md">Local AI</a> ·
   <a href="docs/troubleshooting.md">Help</a> ·
   <a href="docs/security.md">Security</a> ·
   <a href="docs/cs.md">Česky</a>
 </p>
 
 Ask your AI agent about the design you have open in [Shapr3D](https://www.shapr3d.com), let it change a part, or have a new one modelled and opened for you.
-Works with Claude, Codex, Cursor, VS Code, OpenCode and every other agent that speaks [MCP](https://modelcontextprotocol.io).
+Works with Claude, Codex, Cursor, VS Code, OpenCode and every other agent that speaks [MCP](https://modelcontextprotocol.io), and with a
+[local AI](docs/local-ai.md) on your own hardware.
 
 > "Read the project I have open. Which fillets does it use?"
 >
@@ -29,7 +31,7 @@ You need a Mac with macOS 14 or newer, Shapr3D, and [uv](https://docs.astral.sh/
 **1. Install**
 
 ```sh
-uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.2.0
+uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.2.1
 ```
 
 **2. Allow the helper app.** The setup opens the right pages and waits for you.

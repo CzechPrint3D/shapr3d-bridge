@@ -1,7 +1,7 @@
 # Security and privacy
 
 **The bridge sends nothing anywhere.** It has no telemetry and opens no network connection. What your agent reads through it (designs, screenshots, names) goes to the AI model you
-use.
+use. With a [local AI](local-ai.md) it stays on your own hardware.
 
 **Your agent can run code.** `shapr3d_create_part` runs Python written by the agent, with your rights and without a sandbox. Treat it like a terminal: keep your agent asking before
 it runs, above all when it works with files from strangers. Texts in a design can try to talk an agent into something.

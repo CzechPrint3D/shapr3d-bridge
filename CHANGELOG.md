@@ -1,5 +1,12 @@
 # Changes
 
+## 0.2.1
+
+- New page about [local AI and local agents](docs/local-ai.md), with a tested setup and results.
+- An export no longer fails when you click into another app at the moment Shapr3D comes forward. The bridge waits and tries again.
+
+The helper app is still the same, so its permissions stay valid.
+
 ## 0.2.0
 
 - New tool `shapr3d_change_dimensions`: other values for existing history steps, and the history stays editable. Shapr3D rebuilds a copy of the design, the agent gets

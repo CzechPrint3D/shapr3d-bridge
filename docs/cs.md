@@ -17,7 +17,7 @@ Potřebuješ Mac s macOS 14 nebo novějším, Shapr3D a [uv](https://docs.astral
 1. Nainstaluj most:
 
    ```sh
-   uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.2.0
+   uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.2.1
    ```
 
 2. Povol pomocnou aplikaci. Příkaz otevře správné stránky Nastavení a počká na tebe:
@@ -46,5 +46,7 @@ Otevři novou relaci a zeptej se: „Co mám otevřené v Shapr3D?“
 - Při exportu jde Shapr3D asi na vteřinu dopředu. Chvíli nepiš.
 - Agent spouští kód, kterým díly modeluje, s tvými právy. Nech si ho potvrzovat, hlavně u cizích souborů.
 - Most nic nikam neposílá. Co si agent přečte, jde ale do AI modelu, který používáš.
+- Funguje i s **lokální AI** na vlastním hardwaru, třeba přes OpenCode. Co agent přečte, pak zůstane u tebe. Postup a naměřené výsledky jsou na stránce
+  [Local AI](local-ai.md) (anglicky).
 
 Projekt je neoficiální, se Shapr3D nijak nesouvisí. Podrobnosti jsou v [anglickém návodu](../README.md). Vytvořil [Czech Print 3D](https://www.czechprint3d.cz).

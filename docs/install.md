@@ -20,7 +20,7 @@ Reading `.shapr` files, modelling and measuring also work on Windows and Linux. 
 ## Install and set up
 
 ```sh
-uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.2.0
+uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.2.1
 ```
 
 If the command `shapr3d-bridge` is not found afterwards, run `uv tool update-shell` and open a new terminal.
@@ -46,7 +46,7 @@ setup opens.
 |---|---|
 | Claude Code | `shapr3d-bridge add claude-code` |
 | Codex | `shapr3d-bridge add codex` |
-| OpenCode | `shapr3d-bridge add opencode` |
+| OpenCode, also with a [local AI](local-ai.md) | `shapr3d-bridge add opencode` |
 | Claude Desktop | Settings > Developer > Edit Config, paste the snippet below |
 | Cursor | `~/.cursor/mcp.json`, paste the snippet below |
 | VS Code | `.vscode/mcp.json`, see `shapr3d-bridge config` |

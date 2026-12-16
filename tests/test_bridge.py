@@ -155,6 +155,33 @@ def check_history_changes(d, samples):
         check("only one value of a real design differs", sum(x != y for m, n in zip(a, b) for x, y in zip(m["parameters"], n["parameters"])) == 1)
 
 
+def check_focus():
+    """An export is tried again while another app keeps the focus, other menu items are not."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from shapr3d_bridge import app
+    original, sleep, calls = app._run_helper, app.time.sleep, []
+    def helper(refusals):
+        def run(step):
+            calls.append(step)
+            return {"error": "disabled", "code": "menu_disabled"} if len(calls) <= refusals else {"steps": [{"pressed": True}]}
+        return run
+    try:
+        app.time.sleep = lambda seconds: None
+        app._run_helper = helper(3)
+        app._press_export("step")
+        check("an export waits for the focus", len(calls) == 4, calls)
+        for name, action in {"and gives up with an explanation": lambda: app._press_export("step"), "undo is pressed only once": lambda: app.step("menu", action="undo")}.items():
+            calls.clear()
+            app._run_helper = helper(99)
+            try:
+                action()
+                check(name, False)
+            except app.BridgeError as e:
+                check(name, len(calls) == 1 if "undo" in name else len(calls) == 4 and "focus" in str(e), (len(calls), e))
+    finally:
+        app._run_helper, app.time.sleep = original, sleep
+
+
 s = Server()
 r = s.send("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "test", "version": "0"})["result"]
 check("initialize", r["serverInfo"]["name"] == "shapr3d-bridge" and r["protocolVersion"] == "2025-06-18", r)
@@ -196,6 +223,7 @@ with tempfile.TemporaryDirectory() as d:
     check("names cannot imitate our output", not e and "Extrusion" in t and "\x1b" not in t and not any(x.startswith("999") for x in t.splitlines()), t)
     if not opt.command:
         check_history_changes(d, samples)
+        check_focus()
     evil = d / "evil"  # an agent often works in a folder it does not control
     evil.mkdir()
     for module in ("numpy", "build123d", "json", "trimesh"):

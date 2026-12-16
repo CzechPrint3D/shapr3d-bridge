@@ -283,6 +283,20 @@ def _find_saved(token, timeout):
     return None, denied
 
 
+def _press_export(fmt):
+    """Shapr3D enables its menus only in front. A user who clicks elsewhere at that moment takes the focus back: nothing was pressed, so try again."""
+    for attempt in range(4):
+        try:
+            return step("menu", action=f"export_{fmt}")
+        except BridgeError as e:
+            if e.code != "menu_disabled":
+                raise
+            if attempt == 3:
+                raise BridgeError("Shapr3D does not offer this export now. Either the project has nothing to export in this format, or another app kept the "
+                                  "focus: ask the user not to click or type for a few seconds and try again", e.code) from None
+        time.sleep(1)
+
+
 def export(fmt, output, overwrite=False, timeout=120):
     """Export the open project to a file."""
     fmt = fmt.lower().lstrip(".")
@@ -301,7 +315,7 @@ def export(fmt, output, overwrite=False, timeout=120):
     _refuse_open_dialog(s)
     if not s["project_open"] and not _wait_for_project(3):
         raise BridgeError("no project is open in Shapr3D, there is nothing to export")
-    step("menu", action=f"export_{fmt}")
+    _press_export(fmt)
     started, again = time.time(), False
     end = started + 60  # large projects take a while to prepare
     while (kind := step("wait_dialog", timeout=3.0)["dialog"]) != "save_panel":
@@ -315,7 +329,7 @@ def export(fmt, output, overwrite=False, timeout=120):
                     closed = False
             raise BridgeError(f"the export is not possible, Shapr3D says: {message}" + ("" if closed else " Close the dialog in the app."))
         if not again and time.time() > started + 25:  # rarely Shapr3D ignores the command right after a project was opened
-            step("menu", action=f"export_{fmt}")
+            _press_export(fmt)
             again = True
         if time.time() > end:
             raise BridgeError("the save panel did not open in 60 s; look at a screenshot")

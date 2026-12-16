@@ -1,6 +1,6 @@
 {
   "name": "shapr3d",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Unofficial bridge to Shapr3D on macOS: read designs, create and edit parts via STEP, open, export, screenshot.",
   "author": {
     "name": "Czech Print 3D",

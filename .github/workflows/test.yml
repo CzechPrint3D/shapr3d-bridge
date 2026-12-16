@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-26-intel, ubuntu-latest, windows-latest]  # Apple silicon: test-apple-silicon.yml
+        os: [ubuntu-latest, windows-latest]  # macOS: test-macos.yml
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:

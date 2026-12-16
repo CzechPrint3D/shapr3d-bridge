@@ -1,6 +1,6 @@
-# Started by hand: GitHub often has no free Apple silicon machine, and a job that never starts would look like a failed test.
+# Started by hand: GitHub often has no free Mac, and a job that never starts would look like a failed test.
 # Every release is tested on an Apple silicon Mac with Shapr3D itself before it is published.
-name: test on Apple silicon
+name: test on macOS
 on:
   workflow_dispatch:
 permissions:
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-15, macos-15-intel, macos-26, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
