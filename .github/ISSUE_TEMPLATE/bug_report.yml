@@ -12,11 +12,11 @@ body:
     validations:
       required: true
   - type: textarea
-    id: status
+    id: doctor
     attributes:
-      label: Output of `shapr3d-bridge status`
-      description: It lists the titles of your open Shapr3D windows. Remove them if they are private.
-      render: json
+      label: Output of `shapr3d-bridge doctor`
+      description: It checks everything and changes nothing. Remove file paths and names if they are private.
+      render: text
     validations:
       required: true
   - type: input
