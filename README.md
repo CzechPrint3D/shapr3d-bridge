@@ -12,7 +12,8 @@
   <a href="docs/cs.md">Česky</a>
 </p>
 
-Ask your AI agent about the design you have open in [Shapr3D](https://www.shapr3d.com), let it change a part, or have a new one modelled and opened for you.
+Ask your AI agent about the design you have open in [Shapr3D](https://www.shapr3d.com), let it change dimensions while the history stays editable, or have a new
+part modelled and opened for you.
 Works with Claude, Codex, Cursor, VS Code, OpenCode and every other agent that speaks [MCP](https://modelcontextprotocol.io), and with a
 [local AI](docs/local-ai.md) on your own hardware.
 
@@ -23,6 +24,19 @@ Works with Claude, Codex, Cursor, VS Code, OpenCode and every other agent that s
 > "Add four M3 clearance holes to the base plate, 5 mm from the edges."
 >
 > "Design a wall bracket for a 40 mm pipe and open it in Shapr3D."
+
+## Change dimensions, keep the history
+
+Say *"make the box 34 mm tall and round the corners with 16 mm"*, and the agent changes those numbers right in the history of your design. Shapr3D rebuilds
+the model as if you had typed the new values yourself, so every step stays editable and you can go on working as before. The changed design opens as a new
+project, your original stays as it is.
+
+<p align="center">
+  <img src="docs/images/dimension.png" alt="Before: extrusion 18 mm, fillet 5 mm. After, with the same history steps: extrusion 34 mm, fillet 16 mm" width="640">
+</p>
+
+A STEP file carries no history, so a part that comes in through one is a plain solid you can no longer change step by step. Here the history is not lost.
+It works for lengths and angles of extrusions, fillets, chamfers, shells and offsets, and for variables. [More in the guide](docs/guide.md#change-a-dimension-and-keep-the-history).
 
 ## Quick start
 
@@ -60,12 +74,8 @@ Something does not work? `shapr3d-bridge doctor` checks everything and says what
 | **Model** | New and changed parts, measured and checked, with a preview before you open them |
 | **Work with the app** | Open, export to 11 formats, screenshot, undo, views |
 
-<p align="center">
-  <img src="docs/images/dimension.png" alt="Two values of existing history steps change and the part is rebuilt" width="640">
-</p>
-
-**Good to know:** changed dimensions keep the history. Newly modelled features and parts come in as real, editable solids without history steps, because Shapr3D has no
-interface for creating them. Your project is never changed unasked: results open as a new one.
+**Good to know:** new parts and features the agent models, such as holes or a bracket, come in as real, editable solids, but without history steps: Shapr3D
+has no interface for creating steps, and dimensions inside sketches cannot be changed yet. Your project is never changed unasked: results open as a new one.
 
 ## Unofficial
 

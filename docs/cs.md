@@ -1,6 +1,7 @@
 # shapr3d-bridge česky
 
-Propojí tvého AI agenta se Shapr3D na Macu nebo ve Windows. Agent přečte návrh, který máš otevřený, upraví díl nebo vymodeluje nový a otevře ti ho.
+Propojí tvého AI agenta se Shapr3D na Macu nebo ve Windows. Agent přečte návrh, který máš otevřený, změní v něm rozměry
+tak, že historie zůstane upravitelná, nebo vymodeluje nový díl a otevře ti ho.
 
 > „Přečti projekt, který mám otevřený v Shapr3D. Jaké má zaoblení?“
 >
@@ -9,6 +10,18 @@ Propojí tvého AI agenta se Shapr3D na Macu nebo ve Windows. Agent přečte ná
 > „Přidej do základny čtyři díry pro M3, 5 mm od hran.“
 >
 > „Navrhni držák na trubku 40 mm a otevři ho v Shapr3D.“
+
+## Rozměry se mění, historie zůstává
+
+Napiš *„udělej krabičku vysokou 34 mm a rohy zaobli 16 mm“* a agent ta čísla změní přímo v historii tvého návrhu. Shapr3D model přepočítá, jako bys nové
+hodnoty zadal sám, takže každý krok zůstane upravitelný a můžeš pracovat dál jako dřív. Změněný návrh se otevře jako nový projekt, originál zůstane, jak byl.
+
+<p align="center">
+  <img src="images/dimension.png" alt="Před: vysunutí 18 mm, zaoblení 5 mm. Po, se stejnými kroky historie: vysunutí 34 mm, zaoblení 16 mm" width="640">
+</p>
+
+Soubor STEP historii nenese, takže díl, který přijde přes něj, je jen těleso, které už po krocích neupravíš. Tady se historie neztratí. Platí to pro délky a úhly
+vysunutí, zaoblení, zkosení, skořepin a odsazení a pro proměnné. Když některý krok nevyjde, agent ti to řekne.
 
 ## Instalace
 
@@ -40,11 +53,11 @@ Otevři novou relaci a zeptej se: „Co mám otevřené v Shapr3D?“
 
 ## Dobré vědět
 
-- Změna rozměru existujícího kroku (délka vysunutí, poloměr zaoblení, tloušťka stěny) zachová historii. Shapr3D model přepočítá a agent ti řekne, když některý krok nevyjde.
 - **Něco nejde?** `shapr3d-bridge doctor` všechno prověří a řekne, co udělat. Nic nemění.
 - **Aktualizace:** `shapr3d-bridge update`. Z verze 0.2 a starší naposledy ručně instalačním příkazem s `--force`.
 - Po aktualizaci restartuj agenta, jinak mu dál běží stará verze (Claude Desktop úplně ukončit, u OpenCode `opencode service restart`).
-- Nově vymodelované díly a prvky jsou skutečná upravitelná tělesa, ale bez historie kroků. Skicovat a přidávat kroky přímo v aplikaci most neumí.
+- Nově vymodelované díly a prvky (díry, držák) jsou skutečná upravitelná tělesa, ale bez historie kroků. Skicovat, přidávat kroky a měnit rozměry uvnitř skic most
+  zatím neumí.
 - Tvůj projekt zůstává beze změny, výsledek se otevře jako nový. Do otevřeného projektu se díl přidá, jen když o to řekneš.
 - Nejdřív dokonči rozdělanou čáru nebo nástroj. Agent do té doby nic neexportuje ani neotevře, takže ti práci nepokazí.
 - Na Macu jde Shapr3D při exportu asi na vteřinu dopředu. Chvíli nepiš. Ve Windows zůstane na pozadí, jen ho neminimalizuj.
