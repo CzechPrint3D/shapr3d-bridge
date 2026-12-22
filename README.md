@@ -1,7 +1,9 @@
-<picture>
-  <source media="(max-width: 600px)" srcset="docs/images/header-phone.png">
-  <img src="docs/images/header.png" width="100%" alt="shapr3d-bridge: your AI agent works in Shapr3D">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/images/header-phone.png">
+    <img src="docs/images/header.png" width="100%" alt="shapr3d-bridge: your AI agent works in Shapr3D">
+  </picture>
+</p>
 
 **shapr3d-bridge is a free, open-source MCP server that lets your AI agent work in [Shapr3D](https://www.shapr3d.com)** on macOS and Windows. The
 agent reads the design you have open, changes its dimensions while the history stays editable, models new parts and exports them.
