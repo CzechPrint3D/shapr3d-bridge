@@ -12,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]  # macOS: test-macos.yml
+        python: ["3.11", "3.12"]  # 3.11 is the oldest one the bridge promises
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -22,4 +23,4 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Reading, modelling and safety (Shapr3D itself is not available here)
-        run: uv run --python 3.12 --with mcp python tests/test_bridge.py
+        run: uv run --python ${{ matrix.python }} --with mcp python tests/test_bridge.py

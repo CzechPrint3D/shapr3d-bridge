@@ -2,7 +2,7 @@
 
 > shapr3d-bridge is a free, open-source (MIT) MCP server that lets AI agents such as Claude Code, Claude Desktop, Codex, Cursor, VS Code and OpenCode work in the Shapr3D CAD app on macOS 14 or newer and Windows 11. It reads designs, changes dimensions of history steps while the history stays editable, models parts with build123d, opens them and exports to 11 formats. It also works with a local AI. Unofficial, not affiliated with Shapr3D.
 
-Install with uv: `uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1`, then `shapr3d-bridge setup` and `shapr3d-bridge add claude-code` (or `codex`, `opencode`). Update: `shapr3d-bridge update`.
+Install with uv: `uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.4.0`, then `shapr3d-bridge setup` and `shapr3d-bridge add claude-code` (or `codex`, `opencode`). Update: `shapr3d-bridge update`.
 
 Limits: newly modelled geometry comes in as a solid without history steps, dimensions inside sketches cannot be changed yet, and it cannot control Shapr3D on an iPad.
 

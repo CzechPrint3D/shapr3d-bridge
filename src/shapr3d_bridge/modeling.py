@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -21,7 +22,7 @@ from . import units
 STEP = (".step", ".stp")
 MESH = (".stl", ".3mf", ".obj", ".ply")
 VIEWS = {"iso": (-45, 30), "front": (-90, 0), "back": (90, 0), "right": (0, 0), "left": (180, 0), "top": (-90, 90), "bottom": (-90, -90)}
-UNNAMED = ("", "COMPOUND", "SOLID", "NONE")
+UNNAMED = re.compile(r"(?:COMPOUND|SOLID|NONE|=>\[[\d:]*\])?")  # what the CAD kernel writes for a body without a name
 
 
 def load(path):
@@ -42,7 +43,11 @@ def to_shape(v):
             v = getattr(v, a)
             break
     if isinstance(v, (list, tuple)):
-        v = Compound(children=[to_shape(x) for x in v])
+        parts = [to_shape(x) for x in v]
+        for i, x in enumerate(parts, 1):
+            if len(parts) > 1 and not x.label:  # Shapr3D would call it COMPOUND
+                x.label = f"Body {i:02}"
+        v = Compound(children=parts)
     if not isinstance(v, Shape):
         raise ValueError("the script has to store a part in the variable `result`")
     return v
@@ -122,7 +127,7 @@ def describe(t, path=None, max_bodies=60, max_cylinders=80):
 
     def name(x):
         c = x.center()
-        return next((n for n, v, at in names if n not in UNNAMED and abs(v - x.volume) <= 1e-4 * max(1, abs(v)) and (c - at).length < 1e-2), "")
+        return next((n for n, v, at in names if not UNNAMED.fullmatch(n) and abs(v - x.volume) <= 1e-4 * max(1, abs(v)) and (c - at).length < 1e-2), "")
 
     out["body_list"] = [{"name": name(x), "volume_mm3": round(x.volume, 4), **box(x)} for x in solids[:max_bodies]]
     c = cylinders(t)
@@ -136,7 +141,7 @@ def measure(path):
     if p.suffix.lower() not in MESH:
         out = {"file": str(p), **describe(load(p), p)}
         if not out["bodies"]:
-            out["warnings"] = ["no solid body found: the file is damaged, or it only has surfaces or curves"]
+            out["warnings"] = ["no solid body found: " + ("it only has surfaces" if out["faces"] else "the file is empty or damaged, or it only has curves")]
         return out
     if not p.is_file():
         raise FileNotFoundError(f"file not found: {p}")
@@ -164,6 +169,8 @@ def save(t, path, overwrite):
         if c.exists() and not overwrite:
             raise FileExistsError(f"{c} already exists; choose another name or pass overwrite=true")
     p.parent.mkdir(parents=True, exist_ok=True)
+    if not os.access(p.parent, os.W_OK):
+        raise PermissionError(f"no permission to write into {p.parent}; choose another folder")
     for c in targets:
         s = c.suffix.lower()
         if s in STEP:
@@ -189,7 +196,7 @@ def create(req):
     try:
         with contextlib.redirect_stdout(printed):
             exec(compile(req["script"], "script", "exec"), ns)
-    except Exception as e:
+    except (Exception, SystemExit) as e:
         lines = [f"line {f.lineno}" for f in traceback.extract_tb(e.__traceback__) if f.filename == "script"]
         if isinstance(e, SyntaxError) and e.lineno:
             lines = [f"line {e.lineno}"]

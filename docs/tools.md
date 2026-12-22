@@ -6,7 +6,7 @@ Your agent picks these by itself. This page is for the curious and for people wh
 
 | Tool | What it returns |
 |---|---|
-| `shapr3d_status` | app version, open windows, open dialog, permissions |
+| `shapr3d_status` | app version, open windows, open dialog, permissions, a newer version of the bridge |
 | `shapr3d_read_open_project` | history, dimensions and sketches of the open project |
 | `shapr3d_read_design` | the same for a `.shapr` file, also without the app |
 | `shapr3d_design_details` | every parameter of one step, or every curve of one sketch |
@@ -44,6 +44,7 @@ For a variable: `{"step": "width", "parameter": "value", "value": 60}`. Step nam
 | `shapr3d_export` | step, shapr, stl, 3mf, iges, parasolid, obj, glb, usdz, svg (needs a visible sketch), pdf (needs a drawing) |
 | `shapr3d_menu` | undo, redo, close the project, anything in the View menu |
 | `shapr3d_setup` | installs the helper app and asks for its permissions |
+| `shapr3d_update` | installs the newest version of the bridge after you agree; on Windows it gives you the lines to run |
 
 Shapr3D writes OBJ and GLB in metres. STL is always saved in mm, also from a project in inches. 3MF keeps the unit of the project and says so in the file.
 
@@ -56,6 +57,7 @@ Shapr3D writes OBJ and GLB in metres. STL is always saved in mm, also from a pro
 | `shapr3d-bridge config` | settings for all other agents |
 | `shapr3d-bridge doctor` | check everything and say what to do; changes nothing |
 | `shapr3d-bridge update` | install the newest version |
+| `shapr3d-bridge update off` | do not look for a newer version once a day; `on` allows it again |
 | `shapr3d-bridge status` | state of Shapr3D and of the helper |
 | `shapr3d-bridge uninstall` | remove the helper app and its permissions |
 

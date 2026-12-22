@@ -22,7 +22,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 
-from . import units
+from . import TEMPORARY, units
 
 MAC = sys.platform == "darwin"
 WINDOWS = sys.platform == "win32"
@@ -80,9 +80,13 @@ def _lock(f):
         return False
 
 
+_alone = False  # whether this process holds the lock, so no other agent is in the middle of something
+
+
 @contextlib.contextmanager
 def exclusive(wait=120):
     """One agent at a time: the clicks of two of them would mix in the one Shapr3D window. The system frees the lock even after a crash."""
+    global _alone
     f = None
     try:
         _private_folder().mkdir(parents=True, exist_ok=True)
@@ -95,8 +99,10 @@ def exclusive(wait=120):
             if time.time() > end:
                 raise BridgeError(f"another agent is working with Shapr3D and did not finish in {wait} s; try again later", "busy")
             time.sleep(0.3)
+        _alone = f is not None
         yield
     finally:
+        _alone = False
         if f:
             f.close()
 
@@ -143,7 +149,7 @@ SCRIPTS_BLOCKED = ("this Windows does not let the bridge run its PowerShell help
 
 
 def _run_windows_helper(request, limit):
-    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-") as d:
+    with tempfile.TemporaryDirectory(prefix=TEMPORARY) as d:
         todo, result = Path(d) / "steps.json", Path(d) / "result.json"
         todo.write_text(json.dumps([request], ensure_ascii=False), encoding="utf-8")
         root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
@@ -173,7 +179,7 @@ def _run_helper(request, limit=60):
         return _run_windows_helper(request, limit)
     if not HELPER.exists():
         raise BridgeError("the helper app is not installed yet; run the setup (tool shapr3d_setup or `shapr3d-bridge setup`)", "no_helper")
-    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-") as d:
+    with tempfile.TemporaryDirectory(prefix=TEMPORARY) as d:
         todo, result = Path(d) / "steps.json", Path(d) / "result.json"
         todo.write_text(json.dumps([request], ensure_ascii=False), encoding="utf-8")
         try:  # started through `open` the helper is responsible for itself, so its own permissions count, not those of the agent
@@ -298,11 +304,47 @@ def _dialog_text():
     return " ".join(x for x in d["text"] if not x.startswith(("_", "action-button"))) or "a dialog without text", d["buttons"]
 
 
+def _mark_panel(on):
+    """Note that a save panel is ours, from the moment it is asked for until its file name is confirmed. The note outlives a crash."""
+    try:
+        mark = _private_folder() / "save_panel"
+        mark.touch() if on else mark.unlink(missing_ok=True)
+    except OSError:  # a sandbox without write access; then the user closes the panel
+        pass
+
+
+def _close_left_panel():
+    """Close the save panel of an export that was cut off, for example because the agent was quit. True when it is gone.
+
+    Only a panel that the bridge itself opened within the last hour, and only while no other agent can be exporting."""
+    try:
+        age = time.time() - (_private_folder() / "save_panel").stat().st_mtime
+    except OSError:
+        return False
+    if not _alone:
+        return False
+    _mark_panel(False)
+    if age > 3600:
+        return False
+    step("cancel_save")
+    end = time.time() + 5
+    while step("status").get("dialog") == "save_panel":
+        if time.time() > end:
+            return False
+        time.sleep(0.3)
+    return True
+
+
 def _refuse_open_dialog(s):
-    if s.get("dialog") == "save_panel":
-        raise BridgeError("a save panel is already open in Shapr3D; close it first")
-    if s.get("dialog"):
-        raise BridgeError(f"a dialog is open in Shapr3D ({_dialog_text()[0]}); close it first")
+    kind = s.get("dialog")
+    if kind == "save_panel" and _close_left_panel():
+        return
+    if kind == "save_panel":
+        raise BridgeError("a save panel is already open in Shapr3D; ask the user to finish or cancel it")
+    if kind:
+        raise BridgeError(f"a dialog is open in Shapr3D ({_dialog_text()[0]}); ask the user to close it")
+    if _alone:
+        _mark_panel(False)
 
 
 def _wait_until_ready(p, steps_before, end):
@@ -359,7 +401,7 @@ def open_file(path, into="new"):
         s = step("status")
     _refuse_open_dialog(s)
     if s["project_open"]:
-        _refuse_unfinished(f"open {p.name}")
+        _refuse_unfinished(f"open {p.name}", empty_too=True)
     name = _composed(p.name)
     count = lambda: sum(name in x for x in step("labels"))  # noqa: E731
     before, titles, steps_before = count(), set(s["windows"]), _import_steps(p) if into == "current" else 0
@@ -382,9 +424,11 @@ def open_file(path, into="new"):
         elif kind:
             raise BridgeError(f"Shapr3D shows a dialog instead of importing: {_dialog_text()[0]}")
         else:
-            new_title = any(w == name or w.startswith(name + " (") for w in step("status")["windows"] if w not in titles)
+            windows = step("status")["windows"]
+            new_title = next((w for w in windows if w not in titles and (w == name or w.startswith(name + " ("))), None)
             if new_title or count() > before:
-                out = {"opened": str(p), "verified": True, "into": "current project" if into == "current" and chosen else "new project"}
+                out = {"opened": str(p), "verified": True, "into": "current project" if into == "current" and chosen else "new project",
+                       "project": new_title or next((w for w in windows if w), name)}
                 if not _wait_until_ready(p, steps_before, end):
                     out["note"] = "The project is there, but the import step is not visible yet (still working, or the History panel is closed)."
                 return out
@@ -394,6 +438,8 @@ def open_file(path, into="new"):
                     return {"opened": str(p), "verified": False, "note": "The import was confirmed, but a project of the same name was already open; "
                                                                          "check the result with a screenshot."}
                 time.sleep(0.5)
+    if not chosen and not confirmed and (state := _tool_state()):  # switched on after the check above
+        raise BridgeError((UNFINISHED if state == "unfinished" else EMPTY_TOOL).format(what=f"open {p.name}"), "unfinished")
     raise BridgeError(f"the import of {p.name} could not be verified in {limit} s (dialog confirmed: {'yes' if confirmed else 'no'}). Look at a "
                       "screenshot and do not just repeat it, the part could be imported twice.")
 
@@ -402,7 +448,7 @@ def _start_windows():
     """Start Shapr3D and wait for its menu bar (dashboard or project)."""
     _launch()
     end = time.time() + 60
-    while not (s := step("status")).get("language"):
+    while not step("status").get("language"):
         if time.time() > end:
             raise BridgeError("Shapr3D did not start in 60 s")
         time.sleep(0.5)
@@ -467,7 +513,8 @@ def _open_windows(p, into):
         else:
             now = step("status")
             if now["project_open"] and (_import_steps(p) > steps_before if has_step else into == "new" or confirmed):
-                out = {"opened": str(p), "verified": True, "into": "current project" if into == "current" else "new project"}
+                out = {"opened": str(p), "verified": True, "into": "current project" if into == "current" else "new project",
+                       "project": next((w for w in now["windows"] if w), _composed(p.name))}
                 return {**out, **({"note": note} if note else {})}
             time.sleep(0.5)
     raise BridgeError(f"the import of {p.name} could not be verified in {limit} s (dialog confirmed: {'yes' if confirmed else 'no'}). Look at a "
@@ -492,6 +539,8 @@ def _wait_for_file(folder, token, timeout):
 
 UNFINISHED = ("Shapr3D did not {what}: a sketch or tool is still in use there. Nothing was changed, so the work in it is safe. Ask the user to "
               "finish it (Return) or cancel it (Esc) in Shapr3D, then try again")
+EMPTY_TOOL = ("Shapr3D did not {what}: a tool is switched on there and waits for a selection. Nothing was changed. Ask the user to press Esc in Shapr3D, "
+              "then try again")
 
 
 def _mac_words(**keys):
@@ -510,12 +559,14 @@ def _sketching():
     return _mac_words(Overlay__SketchingSubMenu__exitSketching="Exit Sketching")[0] in labels()
 
 
-def _tool_in_use():
-    """Whether a tool waits for Done or Cancel, for example an extrusion with a new length that is not confirmed yet."""
+def _tool_state():
+    """unfinished = a tool waits for Done or Cancel, for example an extrusion with a new length that is not confirmed yet. empty = a tool was only
+    switched on and nothing is selected for it (Mac): there is no work in it, but Shapr3D ignores imports and undo without a word. Otherwise None."""
     if WINDOWS:
-        return step("tool_in_use")["tool_in_use"]
+        return "unfinished" if step("tool_in_use")["tool_in_use"] else None
     seen = labels()
-    return all(word in seen for word in _mac_words(General__cancel="Cancel", General__done="Done"))
+    cancel, done = (word in seen for word in _mac_words(General__cancel="Cancel", General__done="Done"))
+    return "unfinished" if cancel and done else "empty" if cancel else None
 
 
 def _locked():
@@ -536,13 +587,44 @@ def _refuse_locked():
                           "files, modelling and measuring work meanwhile", "locked")
 
 
-def _refuse_unfinished(what):
-    """Before anything is pressed: Shapr3D leaves an unfinished tool without asking. On Windows its values are lost, on the Mac they are confirmed."""
+def _since_last_key():
+    """Seconds since a key was last pressed on this Mac. It needs no permission and does not tell which key."""
+    try:
+        import ctypes
+        ask = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics").CGEventSourceSecondsSinceLastEventType
+    except (OSError, AttributeError):
+        return 3600.0
+    ask.restype, ask.argtypes = ctypes.c_double, [ctypes.c_int32, ctypes.c_uint32]
+    return ask(1, 10)  # the state of the hardware, key down
+
+
+def _wait_for_typing(what, wait=30):
+    """Shapr3D comes forward for a menu, and a key pressed at that moment would start a tool in it. So wait until the user stops typing."""
+    start = time.time()
+    while MAC and _since_last_key() < (1.2 if time.time() - start < wait / 3 else 0.7):
+        if time.time() - start > wait:
+            raise BridgeError(f"the user is typing, and Shapr3D would catch the keys while it is in front. Nothing was changed. Ask the user not to type for a "
+                              f"few seconds, then {what} again", "typing")
+        time.sleep(0.1)
+
+
+def _refuse_unfinished(what, empty_too=False):
+    """Before anything is pressed: Shapr3D leaves an unfinished tool without asking. On Windows its values are lost, on the Mac they are confirmed.
+    empty_too: refuse also with a tool that was only switched on. Returns the state of the tools."""
     end = time.time() + 2  # on Windows the back button can be off for a moment while the app works
-    while _tool_in_use():
+    while (state := _tool_state()) == "unfinished" or empty_too and state:
         if time.time() > end:
-            raise BridgeError(UNFINISHED.format(what=what), "unfinished")
+            raise BridgeError((UNFINISHED if state == "unfinished" else EMPTY_TOOL).format(what=what), "unfinished")
         time.sleep(0.4)
+    return state
+
+
+def _note_caught_key(out, before, started):
+    """Shapr3D is in front for about a second. A key pressed in that second can switch a tool on there: say so, because the user does not see why."""
+    if MAC and not before and _since_last_key() < time.time() - started and _tool_state():
+        out["note"] = ("this worked, but a key pressed meanwhile switched a tool on in Shapr3D. Nothing in the project was changed by it. Ask the user to press "
+                       "Esc in Shapr3D before the next step")
+    return out
 
 
 def _find_saved(token, timeout):
@@ -573,6 +655,7 @@ def _find_saved(token, timeout):
 def _press_export(fmt):
     """Shapr3D enables its menus only in front. A user who clicks elsewhere at that moment takes the focus back: nothing was pressed, so try again."""
     for attempt in range(4):
+        _wait_for_typing("export")
         try:
             return step("menu", action=f"export_{fmt}")
         except BridgeError as e:
@@ -606,12 +689,18 @@ def export(fmt, output, overwrite=False, timeout=120):
     _refuse_open_dialog(s)
     if not s["project_open"] and not _wait_for_project(3):
         raise BridgeError("no project is open in Shapr3D, there is nothing to export")
-    _refuse_unfinished("export")
-    _press_export(fmt)
+    before, begun = _refuse_unfinished("export"), time.time()
+    _mark_panel(True)
+    try:
+        _press_export(fmt)
+    except BridgeError:  # nothing was pressed
+        _mark_panel(False)
+        raise
     started, again = time.time(), False
     end = started + 60  # large projects take a while to prepare
     while (kind := step("wait_dialog", timeout=3.0)["dialog"]) != "save_panel":
         if kind:
+            _mark_panel(False)
             message, buttons = _dialog_text()
             closed = len(buttons) == 1
             if closed:  # a plain message caused by this export: clean up after ourselves
@@ -626,12 +715,14 @@ def export(fmt, output, overwrite=False, timeout=120):
         if time.time() > end:
             raise BridgeError("the save panel did not open in 60 s; look at a screenshot")
     token = f"shapr3d-bridge-{uuid.uuid4().hex[:10]}"
-    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-", ignore_cleanup_errors=True) as folder:
+    with tempfile.TemporaryDirectory(prefix=TEMPORARY, ignore_cleanup_errors=True) as folder:
         try:  # on Windows the dialog takes a full path: a new, empty folder, so it never asks to replace a file
             saved = step("save", path=str(Path(folder) / (token + ext))) if WINDOWS else step("save", name=token + ext)
         except BridgeError:
             step("cancel_save")
             raise
+        finally:
+            _mark_panel(False)
         if again and step("wait_dialog", timeout=3.0)["dialog"] == "save_panel":  # it was only slow and now asks a second time
             step("cancel_save")
         found, denied = (_wait_for_file(Path(folder), token, timeout), set()) if WINDOWS else _find_saved(token, timeout)
@@ -651,13 +742,13 @@ def export(fmt, output, overwrite=False, timeout=120):
         out["units"] = "metres (that is how Shapr3D writes this format); scale by 1000 for printing"
     if fmt == "stl":
         out["units"] = _stl_in_mm(p)
-    return out
+    return _note_caught_key(out, before, begun)
 
 
 def _stl_in_mm(stl):
     """Shapr3D writes an STL in the unit of the project and the file does not say which. Everybody reads it as mm, so it is converted to mm.
     A 3MF of the same project tells the unit."""
-    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-", ignore_cleanup_errors=True) as d:
+    with tempfile.TemporaryDirectory(prefix=TEMPORARY, ignore_cleanup_errors=True) as d:
         try:
             unit = units.of_3mf(export("3mf", Path(d) / "unit.3mf")["file"])
         except (BridgeError, OSError, ValueError) as e:
@@ -744,8 +835,17 @@ def menu(path=None, action=None):
     if action:
         _refuse_locked()
     if action == "view":
+        _wait_for_typing("change the view")
         return step("menu", path=path or [])
     if action:
-        _refuse_unfinished({"close_project": "close the project"}.get(action, action))
-        return step("menu", action=action)
+        what = {"close_project": "close the project"}.get(action, action)
+        before = _refuse_unfinished(what)
+        _wait_for_typing(what)
+        begun = time.time()
+        try:
+            return _note_caught_key(step("menu", action=action), before, begun)
+        except BridgeError as e:
+            if e.code == "menu_disabled" and _tool_state() == "empty":
+                raise BridgeError(EMPTY_TOOL.format(what=what), "unfinished") from None
+            raise
     return step("menu_list", path=path or [])

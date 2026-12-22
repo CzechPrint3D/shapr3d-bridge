@@ -8,15 +8,18 @@
 import argparse
 import asyncio
 import base64
+import contextlib
 import json
 import math
 import os
+import re
 import shutil
 import sqlite3
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 import zipfile
 from pathlib import Path
@@ -38,8 +41,8 @@ failed, passed = [], 0
 
 
 class Server:
-    def __init__(self, cwd=None):
-        self.p = subprocess.Popen(COMMAND, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", cwd=cwd, env=ENV)
+    def __init__(self, cwd=None, env=None):
+        self.p = subprocess.Popen(COMMAND, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", cwd=cwd, env={**ENV, **(env or {})})
         self.n = 0
 
     def send(self, method, **params):
@@ -93,7 +96,7 @@ def hostile_design(path):
         z.write(db, "workspace")
 
 
-def design_with_history(path, extra=None, variable=False):
+def design_with_history(path, extra=None, variable=False, second="Round"):
     """A small design in the current format: extrusion of 50 mm, then a fillet of 5 mm; the app's cached result of each step is there too.
     With a variable the extrusion is calculated: width + 5 mm."""
     names = json.loads((ROOT / "src/shapr3d_bridge/data/operation_parameters.json").read_text(encoding="utf-8"))
@@ -106,7 +109,7 @@ def design_with_history(path, extra=None, variable=False):
     c.execute("create table HistoryTreeNodes(HistoryTreeNodeID integer primary key,HistoryTreeNodeType,Properties)")
     c.execute("create table PersistedCalls(RowID integer primary key,CallKey,CallData)")
     c.execute("insert into HistoryTreeNodes values(1,0,?)", (array(word("<root>"), array(*([b"\x04"] if variable else []), b"\x02", b"\x03")),))
-    for step, name, operation, parameter, size in ((2, "Base", "Extrude", "length", 50), (3, "Round", "Fillet", "radius", 5)):
+    for step, name, operation, parameter, size in ((2, "Base", "Extrude", "length", 50), (3, second, "Fillet", "radius", 5)):
         k = next(i for i, p in enumerate(names[operation]) if (p.get("label") or p.get("name")) == parameter)
         ids = [bytes([step * 20 + i]) for i in range(k + 1)]
         c.execute("insert into HistoryTreeNodes values(?,2,?)", (step, array(b"\x01", b"\x01", word(name), word(operation), array(*ids))))
@@ -162,6 +165,12 @@ def check_history_changes(d, samples):
             check(f"change refused: {name}", False)
         except ValueError:
             check(f"change refused: {name}", not (d / "copy.shapr").exists())
+    design_with_history(d / "twice.shapr", second="Base")
+    try:
+        change("Base", "length", 60, d / "twice.shapr")
+        check("two steps of one name: the ids and values are listed", False)
+    except ValueError as e:
+        check("two steps of one name: the ids and values are listed", "2 (length=50 mm), 3 (radius=5 mm)" in str(e), e)
     if samples:
         organizer = samples["stackable_organizer.shapr"]
         change("Extrusion 01", "length", 60, organizer)
@@ -244,7 +253,7 @@ def check_focus(d):
     """An export is tried again while another app keeps the focus, other menu items are not."""
     sys.path.insert(0, str(ROOT / "src"))
     from shapr3d_bridge import app
-    original, sleep, sketching, calls = app._run_helper, app.time.sleep, app._sketching, []
+    original, sleep, sketching, key, calls = app._run_helper, app.time.sleep, app._sketching, app._since_last_key, []
     def helper(refusals):
         def run(step):
             calls.append(step)
@@ -285,8 +294,27 @@ def check_focus(d):
                     check(f"{name}: an unfinished tool is left alone", False)
                 except app.BridgeError as e:
                     check(f"{name}: an unfinished tool is left alone", e.code == "unfinished" and "Esc" in str(e) and set(calls) <= {"status", "tool_in_use", "labels"}, (calls, e))
+        if app.MAC and app.HELPER.exists():  # a tool that was only switched on: Shapr3D ignores imports and undo without a word, an export works
+            state = {"running": True, "accessibility": True, "project_open": True, "windows": ["bridge-test"], "dialog": ""}
+            def empty_tool(step):
+                calls.append(step["op"])
+                return {"error": "not available", "code": "menu_disabled"} if step["op"] == "menu" else {"steps": [["Cancel"] if step["op"] == "labels" else state]}
+            app._run_helper = empty_tool
+            for name, action in {"open": lambda: app.open_file(part), "undo": lambda: app.menu(action="undo")}.items():
+                calls.clear()
+                try:
+                    action()
+                    check(f"{name}: a tool that is only switched on is named as the reason", False)
+                except app.BridgeError as e:
+                    check(f"{name}: a tool that is only switched on is named as the reason",
+                          e.code == "unfinished" and "waits for a selection" in str(e) and calls.count("menu") == (name == "undo"), (calls, e))
+            check("an export does not mind a tool that is only switched on", app._refuse_unfinished("export") == "empty")
+            now = app.time.time()
+            for name, before, ago, noted in (("a key switched a tool on", None, 0.5, True), ("nobody pressed a key", None, 60, False), ("the tool was on before", "empty", 0.5, False)):
+                app._since_last_key = lambda seconds=ago: seconds
+                check(f"after an export: {name}", ("Esc" in app._note_caught_key({}, before, now - 3).get("note", "")) is noted)
     finally:
-        app._run_helper, app.time.sleep, app._sketching = original, sleep, sketching
+        app._run_helper, app.time.sleep, app._sketching, app._since_last_key = original, sleep, sketching, key
 
 
 def check_locked(d):
@@ -345,6 +373,195 @@ def check_blocked_scripts():
         app.subprocess.run = run
 
 
+def check_typing_and_panel(d):
+    """Shapr3D comes forward only when nobody types, and a save panel of an export that was cut off does not block the next one."""
+    from shapr3d_bridge import app
+    key, helper, folder, runs = app._since_last_key, app._run_helper, app._private_folder, app.MAC
+    try:
+        app.MAC, pauses, asked = True, iter([0.1, 0.3, 0.9, 1.5]), []
+        app._since_last_key = lambda: asked.append(1) or next(pauses)
+        app._wait_for_typing("export", wait=30)
+        check("typing: waits for a pause", len(asked) == 4, asked)
+        app._since_last_key = lambda: 0.1
+        try:
+            app._wait_for_typing("export", wait=0.3)
+            check("typing: gives up with an explanation", False)
+        except app.BridgeError as e:
+            check("typing: gives up with an explanation", e.code == "typing" and "Nothing was changed" in str(e), e)
+        app._since_last_key = lambda: 0.8  # a program that presses a key every second must not stop the bridge for good
+        app._wait_for_typing("export", wait=0.6)
+        check("typing: a regular key press does not block", True)
+    finally:
+        app._since_last_key, app.MAC = key, runs
+    if app.MAC:
+        check("typing: this Mac tells the time since the last key", app._since_last_key() >= 0)
+    if not (app.MAC or app.WINDOWS):
+        return
+    panel, calls = {"open": True}, []
+    def answer(step):
+        calls.append(step["op"])
+        if step["op"] == "cancel_save":
+            panel["open"] = False
+        return {"steps": [{"dialog": "save_panel" if panel["open"] else ""}]}
+    try:
+        app._run_helper, app._private_folder = answer, lambda: d / "private"
+        def refused():
+            try:
+                app._refuse_open_dialog({"dialog": "save_panel"})
+                return False
+            except app.BridgeError:
+                return True
+        with app.exclusive(1):
+            check("a save panel of the user is left alone", refused() and "cancel_save" not in calls, calls)
+            app._mark_panel(True)
+            os.utime(d / "private/save_panel", (0, 0))
+            check("an old note does not count", refused() and "cancel_save" not in calls, calls)
+            app._mark_panel(True)
+            check("a save panel left by a killed agent is closed", not refused() and not panel["open"], calls)
+            panel["open"] = True
+            check("but only once", refused() and calls.count("cancel_save") == 1, calls)
+            app._mark_panel(True)
+            app._refuse_open_dialog({"dialog": ""})
+            check("the note goes when no panel is open", refused(), calls)
+            app._mark_panel(True)
+        check("without the lock no panel is closed", refused() and calls.count("cancel_save") == 1, calls)
+    finally:
+        app._run_helper, app._private_folder = helper, folder
+
+
+def check_updates(d):
+    """The daily question for a newer version, what the agent hears about it, and the installation. Without network."""
+    from shapr3d_bridge import app, server, updates
+    saved = {n: getattr(updates, n) for n in ("newest_release", "_memory", "_switch", "_receipt", "installed")}
+    windows, run, calls, asked = app.WINDOWS, updates.subprocess.run, [], []
+    def release(timeout=20):
+        asked.append(timeout)
+        return "99.0.0", "- faster"
+    def background():
+        updates.check_in_background()
+        for t in updates.threading.enumerate():
+            if t.name == "update check":
+                t.join(10)
+    plugin = os.environ.pop("CLAUDE_PLUGIN_ROOT", None)
+    try:
+        updates._memory, updates._switch, updates.newest_release = lambda: d / "mem/update.json", lambda: d / "set/off", release
+        check("updates: nothing is known at first", updates.available() is None and updates.notice() is None)
+        updates.allow(False)
+        background()
+        check("updates: switched off, GitHub is not asked", not asked and not (d / "mem").exists())
+        updates.allow(True)
+        background()
+        background()
+        check("updates: asked once a day", len(asked) == 1, asked)
+        n = updates.notice() or {}
+        check("updates: the agent hears the version and what is new", n.get("newest") == "99.0.0" and n.get("what_is_new") == "- faster" and "Only if they agree" in n["what_to_do"], n)
+        updates.allow(False)
+        check("updates: switched off, nothing is told", updates.notice() is None)
+        updates.allow(True)
+        updates.installed = lambda: "99.0.0"
+        check("updates: after the installation only the restart is left", "restart" in updates.notice()["what_to_do"] and updates.available() is None, updates.notice())
+        updates.installed = saved["installed"]
+        def unreachable(timeout=20): raise OSError("no network")
+        updates.newest_release = unreachable
+        check("updates: without network the last answer stays", updates.check() is False and updates.available() == "99.0.0")
+        check("update: says when GitHub cannot be reached", server.update([]) == 1 and s.p.poll() is None)
+        (d / "mem/update.json").write_text('{"checked": 1, "newest": "9.9.9; rm -rf /"}')
+        check("updates: a damaged note is ignored", updates.available() is None)
+        updates.newest_release = release
+        (d / "file").write_text("not a folder")
+        updates._memory = lambda: d / "file/update.json"  # nothing can be written there
+        asked.clear()
+        for _ in range(3):
+            background()
+        check("updates: where it cannot be remembered, GitHub is not asked again and again", not asked and updates.check() is False and not asked, asked)
+        updates._memory = lambda: d / "mem2/update.json"
+        updates.newest_release = lambda timeout=20: asked.append(timeout) or unreachable()
+        for _ in range(3):
+            background()
+        check("updates: after a failure it is not asked again at once", len(asked) == 1, asked)
+
+        updates.subprocess.run = lambda command, **k: calls.append((command, k)) or subprocess.CompletedProcess(command, 0, "", "")
+        updates.newest_release = lambda timeout=20: (server.__version__, "")
+        check("update: nothing to do when it is the newest", server.update([]) == 0 and "nothing to install" in updates.update() and not calls, calls)
+        updates.newest_release = release
+        app.WINDOWS = False
+        updates._receipt = lambda: None
+        check("update: another way of installing is respected", "the way you installed it" in updates.update() and not calls, calls)
+        os.environ["CLAUDE_PLUGIN_ROOT"] = "x"
+        check("update: the plugin of Claude Code is updated by Claude Code", "claude plugin update shapr3d@shapr3d-bridge" in updates.update() and not calls, calls)
+        del os.environ["CLAUDE_PLUGIN_ROOT"]
+        updates._receipt = lambda: {"tool": {"entrypoints": [{"install-path": str(d / "bin/shapr3d-bridge")}]}}
+        app.WINDOWS = True
+        t = updates.update()
+        check("update: on Windows the user gets the lines", "Quit all agents" in t and "@v99.0.0" in t and not calls, (t, calls))
+        app.WINDOWS = False
+        if shutil.which("uv", path=updates._environment()["PATH"]):
+            t = updates.update()
+            check("update: installs the newest release in the same place", calls[0][0][-1].endswith("/shapr3d-bridge@v99.0.0") and calls[0][1]["env"]["UV_TOOL_DIR"] == str(Path(sys.prefix).parent)
+                  and calls[0][1]["env"]["UV_TOOL_BIN_DIR"] == str(d / "bin") and "restart" in t and "- faster" in t, (calls, t))
+    finally:
+        for n, f in saved.items():
+            setattr(updates, n, f)
+        app.WINDOWS, updates.subprocess.run = windows, run
+        if plugin:
+            os.environ["CLAUDE_PLUGIN_ROOT"] = plugin
+    import io
+    import urllib.request
+    opened, answer = urllib.request.urlopen, {"tag_name": "v1.2.3", "body": "Intro\r\n\r\n## What is new\r\n\r\n- one\x1b[2J\r\n- two\r\n\r\n## Install\r\ntext"}
+    sent = []
+    try:
+        urllib.request.urlopen = lambda request, timeout: sent.append(request) or contextlib.closing(io.BytesIO(json.dumps(answer).encode()))
+        check("updates: version and news are read from a release", updates.newest_release() == ("1.2.3", "- one[2J\n- two"), updates.newest_release())
+        check("updates: the question tells nothing about the user", sent[0].headers == {"User-agent": "shapr3d-bridge"} and sent[0].data is None and sent[0].full_url.endswith("/releases/latest"), sent[0].headers)
+        answer["tag_name"] = "v1; rm"
+        try:
+            updates.newest_release()
+            check("updates: a strange version is refused", False)
+        except ValueError:
+            check("updates: a strange version is refused", True)
+    finally:
+        urllib.request.urlopen = opened
+
+    home = d / "home"  # a real server that remembers a newer version
+    memory = home / ("Library/Caches" if sys.platform == "darwin" else "") / "shapr3d-bridge/update.json"
+    memory.parent.mkdir(parents=True)
+    memory.write_text(json.dumps({"checked": time.time(), "newest": "99.0.0", "news": "- faster"}))
+    if sys.platform in ("darwin", "win32"):
+        other = Server(env={"HOME": str(home), "LOCALAPPDATA": str(home)})
+        i = other.send("initialize", protocolVersion="2025-06-18")["result"]["instructions"]
+        check("updates: every new session hears about it", "99.0.0" in i and "shapr3d_update" in i, i[-300:])
+        if sys.platform == "darwin":
+            e, t, _ = other.call("shapr3d_status")
+            check("updates: the status names it", not e and json.loads(t)["update"]["newest"] == "99.0.0", t)
+        other.p.stdin.close()
+        other.p.wait(10)
+
+
+def check_leftovers(d):
+    """Temporary folders of a killed bridge are removed after a day, nothing else is."""
+    from shapr3d_bridge import server
+    from shapr3d_bridge import TEMPORARY
+    (d / "tmp").mkdir()
+    foreign = [d / "tmp" / n for n in ("other", "shapr3d-bridge", "shapr3d-bridge-0.4.0", "shapr3d-bridge-main", "shapr3d-bridge-abcd1234", f"{TEMPORARY}old", f"{TEMPORARY}abcd12345")]
+    old, new = (Path(tempfile.mkdtemp(prefix=TEMPORARY, dir=d / "tmp")) for _ in range(2))  # the way the bridge makes them
+    for f in (old, new, *foreign):
+        f.mkdir(exist_ok=True)
+        (f / "x").write_text("x")
+    for f in (old, *foreign):
+        os.utime(f, (1, 1))
+    before = tempfile.tempdir
+    try:
+        tempfile.tempdir = str(d / "tmp")
+        server.tidy_up()
+    finally:
+        tempfile.tempdir = before
+    check("old temporary folders are removed", not old.exists() and new.exists())
+    check("folders of others stay, above all an unpacked download of the bridge", all((f / "x").exists() for f in foreign), [f.name for f in foreign if not f.exists()])
+    source = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "src/shapr3d_bridge").glob("*.py"))
+    made = re.findall(r"(?:TemporaryDirectory|mkdtemp|mkstemp|NamedTemporaryFile)\(([^)]*)\)", source)
+    check("every temporary folder has the name that is tidied up", made and all(m.startswith("prefix=TEMPORARY") for m in made), made)
+
+
 def check_details(d):
     """Names, units, variables, the lock and the version note; without the app."""
     sys.path.insert(0, str(ROOT / "src"))
@@ -389,21 +606,6 @@ def check_details(d):
             check(f"{value:g} mm is refused", "out of range" in str(e), e)
     check("a newer Shapr3D is noticed", app.newer_than_tested("99.1.0") and not app.newer_than_tested("26.1") and not app.newer_than_tested("not installed"))
 
-    original, run, calls = server.newest_release, server.subprocess.run, []
-    try:
-        server.subprocess.run = lambda command, **k: calls.append(command) or subprocess.CompletedProcess(command, 0)
-        server.newest_release = lambda: server.__version__
-        check("update: nothing to do when it is the newest", server.update() == 0 and not calls, calls)
-        server.newest_release = lambda: "99.0.0"
-        server.update()
-        check("update: installs the newest release, on Windows it only shows the command",
-              not calls if app.WINDOWS or not shutil.which("uv") else calls[0][-1].endswith("/shapr3d-bridge@v99.0.0"), calls)
-        def unreachable(): raise OSError("no network")
-        server.newest_release = unreachable
-        check("update: says when GitHub cannot be reached", server.update() == 1)
-    finally:
-        server.newest_release, server.subprocess.run = original, run
-
     if app.MAC or app.WINDOWS:
         code = "import sys, time\nfrom shapr3d_bridge import app\nwith app.exclusive():\n    print('in', flush=True)\n    time.sleep(3)\n"
         other = subprocess.Popen([sys.executable, "-B", "-c", code], stdout=subprocess.PIPE, text=True, env=ENV)
@@ -422,13 +624,29 @@ r = s.send("initialize", protocolVersion="2025-06-18", capabilities={}, clientIn
 check("initialize", r["serverInfo"]["name"] == "shapr3d-bridge" and r["protocolVersion"] == "2025-06-18", r)
 check("unknown protocol version gets a supported one", s.send("initialize", protocolVersion="2099-01-01")["result"]["protocolVersion"] == "2025-11-25")
 tools = s.send("tools/list")["result"]["tools"]
-check("tools", len(tools) == 14 and all(t["name"].startswith("shapr3d_") and t["description"] for t in tools), len(tools))
+check("tools", len(tools) == 15 and all(t["name"].startswith("shapr3d_") and t["description"] for t in tools), len(tools))
 check("unknown method", s.send("nonsense")["error"]["code"] == -32601)
 check("missing argument", s.call("shapr3d_read_design")[0])
 check("unknown tool", s.call("nonsense")[0])
+for method in ("initialize", "tools/call"):
+    for params in ([1], "text", 5):
+        s.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 900, "method": method, "params": params}) + "\n")
+        s.p.stdin.flush()
+        r = json.loads(s.p.stdout.readline())
+        check(f"{method} with params of a wrong kind ({params!r}) is refused", r.get("error", {}).get("code") == -32602, r)
+s.p.stdin.flush()
+s.p.stdin.buffer.write(b'\xff\xfe broken \x80\n{"jsonrpc": "2.0", "id": 901, "method": "ping", "note": "\xff"}\n')
+s.p.stdin.buffer.flush()
+check("broken bytes do not end the server", json.loads(s.p.stdout.readline()) == {"jsonrpc": "2.0", "id": 901, "result": {}})
+for a, words in (({"file": 5}, "file has to be a text"), ({"file": None}, "missing argument: file"), ({"file": "x\ud800.step"}, "not valid text")):
+    e, t, _ = s.call("shapr3d_measure", **a)
+    check(f"an argument of a wrong kind is explained: {words}", e and words in t, t)
+r = s.send("tools/call", name="shapr3d_measure", arguments=["x"])["result"]
+check("arguments that are not an object are explained", r["isError"] and "object" in r["content"][0]["text"], r)
+check("overwrite as a text is not taken for true", "true or false" in s.call("shapr3d_create_part", script="result = 1", output="x.step", overwrite="false")[1])
 try:
     n, t = asyncio.run(official_client())
-    check("official MCP client library", n == 14 and "shapr3d_version" in t or "platform" in t, (n, t))
+    check("official MCP client library", n == 15 and "shapr3d_version" in t or "platform" in t, (n, t))
 except ImportError:
     print("skip   official MCP client library (pip install mcp)")
 
@@ -462,6 +680,9 @@ with tempfile.TemporaryDirectory() as d:
         check_blocked_scripts()
         check_locked(d)
         check_details(d)
+        check_typing_and_panel(d)
+        check_updates(d)
+        check_leftovers(d)
         check_scales(d)
         check_window_sizes(d)
     evil = d / "evil"  # an agent often works in a folder it does not control
@@ -505,6 +726,18 @@ with tempfile.TemporaryDirectory() as d:
     (d / "damaged.step").write_bytes(Path(plate).read_bytes()[:9000])
     e, t, _ = s.call("shapr3d_measure", file=str(d / "damaged.step"))
     check("damaged STEP gives a warning, not a crash", "crashed" not in t and (e or "WARNING" in t), t)
+    for f, content in {"empty.step": "", "nonsense.step": "nothing"}.items():
+        (d / f).write_text(content)
+        e, t, _ = s.call("shapr3d_measure", file=str(d / f))
+        check(f"{f} is an error, not a valid part", e and "no solid body" in t and "geometry valid" not in t, t)
+    e, t, _ = s.call("shapr3d_create_part", output=str(d / "unnamed.step"), script="a = Box(10,10,10); a.label = 'lid'\nresult = [a, Pos(20,0,0) * Box(1,1,1)]")
+    check("a body without a name gets one", not e and "- lid: 1000.0" in t and "- Body 02: 1.0" in t, t)
+    e, t, _ = s.call("shapr3d_create_part", output=str(d / "x.step"), script="a = 1\nimport sys\nsys.exit(3)")
+    check("a script that ends itself is explained", e and "line 3" in t and "crashed" not in t, t)
+    if os.name == "posix" and os.getuid():
+        (d / "closed").mkdir(mode=0o555)
+        e, t, _ = s.call("shapr3d_create_part", output=str(d / "closed/x.step"), script="result = Box(1,1,1)")
+        check("a folder without write access is named as the reason", e and "no permission to write" in t, t)
     e, t, _ = s.call("shapr3d_create_part", script="a = 1\nb = Boxx(1)", output=str(d / "x.step"))
     check("script error shows the line", e and "line 2" in t and "Boxx" in t, t)
     e, t, _ = s.call("shapr3d_create_part", script="a = 1\nb = (", output=str(d / "x.step"))
@@ -546,10 +779,22 @@ with tempfile.TemporaryDirectory() as d:
         check("undo", not s.call("shapr3d_menu", action="undo")[0])
         check("redo", not s.call("shapr3d_menu", action="redo")[0])
 
+        # an agent that was killed while the save panel was open
+        sys.path.insert(0, str(ROOT / "src"))
+        from shapr3d_bridge import app
+        with app.exclusive():
+            app._mark_panel(True)
+            app._press_export("step")
+            check("a save panel is left open on purpose", app.step("wait_dialog", timeout=20.0)["dialog"] == "save_panel")
+        e, t, _ = s.call("shapr3d_export", format="step", output=str(d / "after-crash.step"))
+        check("the next export closes it and works", not e and "geometry valid" in t, t)
+
         # the history stays alive: the same design with another height, then with a fillet that cannot exist
         copy = d / f"{name[:-5]}-history.shapr"
         shutil.copy(samples["stackable_organizer.shapr"], copy)
         check("open a design with history", not s.call("shapr3d_open", file=str(copy))[0])
+        e, t, _ = s.call("shapr3d_open", file=str(copy))
+        check("a second project of the same name is told apart", not e and f'"project": "{copy.name} (1)"' in t, t)
         e, t, o = s.call("shapr3d_change_dimensions", changes=[{"step": "Extrusion 01", "parameter": "length", "value": 60}])
         expected = 402239.5474 + (200 * 150 - (4 - math.pi) * 20**2) * 10
         check("history: height 50 -> 60 mm, volume as calculated",

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0 (2026-12-22)
+
+New:
+
+- **Your agent tells you about new versions.** Once a day the bridge asks GitHub for the number of the newest version. Your agent says what is new and installs it if you agree
+  (`shapr3d_update`). The question contains nothing about you or your designs, and `shapr3d-bridge update off` stops it.
+- `shapr3d_status` shows the version of the bridge.
+
+Fixed:
+
+- Keys you typed while Shapr3D came forward for an export could start a tool there. The bridge now waits for a pause in your typing.
+  If a key gets there anyway, your agent says so.
+- When a tool was only switched on in Shapr3D, opening a file waited 90 seconds and failed without a reason. Now it is refused in 3 seconds and you are asked to press Esc.
+- When an agent was closed in the middle of an export, the save panel stayed open in Shapr3D and blocked every other export. The next one now closes it.
+- An empty or damaged STEP file is an error, not a "valid" part without bodies.
+- Bodies without a name have a readable one ("Body 02") instead of a code.
+- A second project of the same name is reported as Shapr3D shows it, for example "lid.shapr (1)".
+- If several history steps have the same name, the message lists their ids and values. Mistakes in the request are found before the slow measuring.
+- Clearer messages for a wrong kind of argument, a folder without write access and scripts that end themselves.
+- Damaged requests no longer end the server. Temporary folders of an interrupted bridge are removed after a day.
+
+The macOS helper app is the same, so its permissions stay valid.
+
 ## 0.3.1 (2026-12-16)
 
 - When the Mac is locked, the agent says so at once instead of waiting 25 seconds and naming a wrong reason.

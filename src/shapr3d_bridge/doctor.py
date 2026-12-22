@@ -8,12 +8,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import __version__, app, shapr_file
+from . import TEMPORARY, __version__, app, shapr_file, updates
 
 
 def _modelling():
     """Build and measure a small box the way the tools do."""
-    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-", ignore_cleanup_errors=True) as d:
+    with tempfile.TemporaryDirectory(prefix=TEMPORARY, ignore_cleanup_errors=True) as d:
         from .server import model
         v = model({"action": "create", "script": "result = Box(10, 20, 30)", "output": str(Path(d) / "box.step"), "preview": str(Path(d) / "box.png")})
     return abs(v["volume_mm3"] - 6000) < 0.01
@@ -46,6 +46,10 @@ def _old_processes():
 def checks():
     """Yield (what, ok, detail). ok is True, False, or None for a hint."""
     yield "bridge", True, f"{__version__}, Python {sys.version.split()[0]}"
+    if updates.allowed():
+        updates.check()
+    if updates.available():
+        yield "update", None, f"version {updates.available()} is out: shapr3d-bridge update (changes: {updates.RELEASES}/tag/v{updates.available()})"
     try:
         yield "modelling", _modelling(), "a test box has the right volume"
     except Exception as e:
@@ -92,7 +96,7 @@ def checks():
         return
     if not s.get("accessibility"):
         return
-    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-", ignore_cleanup_errors=True) as d:
+    with tempfile.TemporaryDirectory(prefix=TEMPORARY, ignore_cleanup_errors=True) as d:
         try:
             with app.exclusive(30):
                 design = shapr_file.Design(app.export("shapr", Path(d) / "check.shapr")["file"])

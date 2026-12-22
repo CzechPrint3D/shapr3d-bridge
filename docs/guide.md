@@ -71,7 +71,8 @@ The agent gets a picture like this of every part it makes, so it can check itsel
 - **Name your bodies** in Shapr3D. The names survive the export, and "the lid" is clearer than "body 7".
 - **Finish your sketch or tool first.** While one is unfinished, the agent does not export or open anything, so it cannot spoil your work. It tells you what it waits for.
 - **Keep the Mac unlocked** while the agent works with Shapr3D. Reading files and modelling also work when it is locked.
-- **Do not type while it exports.** On the Mac Shapr3D comes forward for about a second and would catch your keys.
+- **A short break from typing helps.** For an export on the Mac Shapr3D comes forward for about a second and would catch your keys. The bridge waits up to 30 seconds for a
+  pause in your typing, then it says so and changes nothing.
 
 ## On Windows
 
@@ -97,7 +98,7 @@ The same tools work, with these differences:
 
 ## Tested with
 
-Shapr3D 26.230 (Pro plan) on an Apple silicon Mac with macOS 27, in English, German and Japanese, with projects of up to 300 bodies and 188 history steps. Opened: STEP, STL, 3MF, IGES, Parasolid,
+Shapr3D 26.231 (Pro plan) on an Apple silicon Mac with macOS 27, in English, German and Japanese, with projects of up to 300 bodies and 188 history steps. Opened: STEP, STL, 3MF, IGES, Parasolid,
 DXF and `.shapr`. Also in full screen, in dark mode, with projects in inches, and with variables, suppressed steps, mirrors and patterns. Reading and modelling are also tested on
 Intel Macs with macOS 15 and 26 and on Linux.
 

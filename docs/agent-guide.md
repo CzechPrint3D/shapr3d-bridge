@@ -8,8 +8,8 @@ their computer. Follow the steps in order. Before each command that changes some
 | Fact | Value |
 |---|---|
 | Needs | macOS 14 or newer, or Windows 11; Shapr3D installed and signed in; uv (on Windows also git); about 530 MB. Linux: reading and modelling only |
-| Install | `uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1` |
-| Update | `shapr3d-bridge update` |
+| Install | `uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.4.0` |
+| Update | `shapr3d-bridge update`, or the tool `shapr3d_update` in a session that has the bridge |
 | Program | `shapr3d-bridge`; without arguments it is the MCP server (stdio) and waits for input, so don't start it that way in a terminal |
 | Exit codes | 0 done, 1 failed, 2 unknown command or agent |
 | Admin rights | never needed |
@@ -53,7 +53,7 @@ If uv is missing, ask, then install it: `brew install uv` on a Mac, `winget inst
 ## 2. Install
 
 ```sh
-uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1
+uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.4.0
 ```
 
 It downloads about 530 MB, most of it the CAD kernel, so it can take a few minutes. If the command `shapr3d-bridge` is not found afterwards, run
@@ -97,7 +97,7 @@ Then tell the person to start a new session of their agent and ask: "What is ope
 
 - Changing a dimension keeps the history. Newly modelled parts come in as solids without history steps.
 - Results open as a new project; the original stays as it is.
-- They should finish a sketch or tool before the agent works with the app, and not type while it exports.
+- They should finish a sketch or tool before the agent works with the app, and take a short break from typing while it exports.
 - What the agent reads goes to the AI model they use, unless it is a local one.
 
 ## Update
@@ -106,11 +106,16 @@ Then tell the person to start a new session of their agent and ask: "What is ope
 shapr3d-bridge update
 ```
 
-It asks GitHub for the newest version and installs it, or prints `<version> is the newest version.` On Windows it only prints the commands: the person
+In a session with the bridge, `shapr3d_status` says when a newer version is out: tell the person once what it brings, and call `shapr3d_update` only if they
+agree.
+
+The command asks GitHub for the newest version and installs it, or prints `<version> is the newest version.` On Windows it only prints the commands: the person
 quits all agents first, you included, and runs them in a terminal. Version 0.2 and older don't know `update`: run the install command from step 2 with
 `--force` added, then `shapr3d-bridge setup`.
 
 Afterwards every agent has to be restarted. Until then it keeps the old version running.
+
+If the person does not want the bridge to look for new versions once a day: `shapr3d-bridge update off`.
 
 ## If something goes wrong
 

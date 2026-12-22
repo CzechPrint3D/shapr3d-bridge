@@ -12,8 +12,10 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from . import TEMPORARY
+
 PARAMETERS = json.loads((Path(__file__).parent / "data" / "operation_parameters.json").read_text(encoding="utf-8"))
-NEWEST_TESTED_SCHEMA = 343000  # Shapr3D 26.230
+NEWEST_TESTED_SCHEMA = 343000  # Shapr3D 26.231
 NAMED_PARAMETERS_SINCE = 203000
 CURVES = {0: "line", 1: "arc", 2: "circle", 3: "spline", 5: "ellipse"}
 MAX_DATABASE = 2 * 1024**3  # bytes; with the ratio below it protects the disk from a file that unpacks to something huge
@@ -107,7 +109,7 @@ def _database(path):
         raise FileNotFoundError(f"file not found: {p}")
     if not zipfile.is_zipfile(p):
         raise ValueError(f"{p.name} is not a valid .shapr file (not a ZIP archive)")
-    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-") as d:
+    with tempfile.TemporaryDirectory(prefix=TEMPORARY) as d:
         with zipfile.ZipFile(p) as z:
             if "workspace" not in z.namelist():
                 raise ValueError(f"{p.name} does not contain a design database (workspace)")
@@ -464,14 +466,8 @@ def _encode_quantity(unit, si):
     return bytes([0x91, 0x91, 0x92, 12, 0x92, 0x92, unit[0], unit[1], 0xCB]) + struct.pack(">d", si)
 
 
-def change_parameters(source, target, changes):
-    """Write a copy of a design with other dimensions in its history steps.
-
-    changes: [{"step": id or name, "parameter": name, "value": number in mm or degrees}]; a variable is a step with the parameter "value". Shapr3D keeps the finished shapes in the file; without
-    the cached results (PersistedCalls) of a step it rebuilds that step when the copy is opened. Only the first changed step and those after it are
-    rebuilt, so older steps stay exactly as they were. The source file is never modified. Returns (changes done, rebuilt steps).
-    """
-    d = Design(source)
+def plan_changes(d, changes):
+    """Check the wished dimensions against the history of a design, without writing anything. Returns (changes, new values by node, rebuilt steps)."""
     if (d.schema or 0) < NAMED_PARAMETERS_SINCE:
         raise ValueError("this design was saved by an old version of Shapr3D; open it in the app and export it again first")
     steps, order, variables, done, blobs = d.history(), d.order(), d.variables(), [], {}
@@ -487,7 +483,9 @@ def change_parameters(source, target, changes):
                                  ", so it is left alone; ask the user to change it in Shapr3D")
         hits = [s] if variable else [s for s in steps if str(s["id"]) == wanted] or [s for s in steps if (s["name"] or "").lower() == wanted.lower()]
         if len(hits) != 1:
-            raise ValueError(f'step "{wanted}": ' + ("there are several steps of this name, use the id" if hits else
+            values = {s["id"]: ", ".join(_value_text(p) for p in s["parameters"] if "mm" in p or "deg" in p or "formula" in p) or s["operation"] for s in hits[:20]}
+            some = [f"{number} ({text})" for number, text in values.items()]
+            raise ValueError(f'step "{wanted}": ' + (f"there are {len(hits)} steps of this name, use the id: {', '.join(some)}" if hits else
                              "not found in the history (ids change when a design is opened as a new project, so read it again)"))
         s = hits[0]
         numeric = [p for p in s["parameters"] if "mm" in p or "deg" in p]
@@ -506,10 +504,20 @@ def change_parameters(source, target, changes):
         done.append({"step": s["name"], "id": s["id"], "variable": bool(variable), "position": order.index(s["id"]), "suppressed": s["suppressed"], "parameter": p["name"], "unit": "mm" if "mm" in p else "°",
                      "before": p.get("mm", p.get("deg")), "after": number})
     first = min(x["position"] for x in done)
-    rebuilt = [s for s in steps if order.index(s["id"]) >= first]
+    return done, blobs, [s for s in steps if order.index(s["id"]) >= first]
+
+
+def change_parameters(source, target, changes):
+    """Write a copy of a design with other dimensions in its history steps.
+
+    changes: [{"step": id or name, "parameter": name, "value": number in mm or degrees}]; a variable is a step with the parameter "value". Shapr3D keeps the finished
+    shapes in the file; without the cached results (PersistedCalls) of a step it rebuilds that step when the copy is opened. Only the first changed step and those
+    after it are rebuilt, so older steps stay exactly as they were. The source file is never modified. Returns (changes done, rebuilt steps).
+    """
+    done, blobs, rebuilt = plan_changes(Design(source), changes)
     rebuilt_ids = {s["id"] for s in rebuilt}
     target = Path(target)
-    with tempfile.TemporaryDirectory(prefix="shapr3d-bridge-") as t:
+    with tempfile.TemporaryDirectory(prefix=TEMPORARY) as t:
         with zipfile.ZipFile(Path(source).expanduser()) as z:
             names = [n for n in z.namelist() if not n.endswith("/")]
             if any(n.startswith("/") or ".." in Path(n).parts for n in names):

@@ -23,7 +23,10 @@ Shapr3D has no API. The bridge reads `.shapr` files, builds parts with build123d
 ## Rules
 
 - If something fails for no clear reason, ask the user to run `shapr3d-bridge doctor` in a terminal. It changes nothing and says what to do.
+- `shapr3d_status` reports an update of the bridge: tell the user once what it brings. Call `shapr3d_update` only if they agree, then ask them to restart the agent.
+- "The user is typing": wait a moment and try again, or ask them for a short break.
 - "A sketch or tool is still in use": the user is in the middle of something. Wait for them, do not try to work around it.
+- "A tool is switched on and waits for a selection": often just a key that Shapr3D caught. Ask the user to press Esc in Shapr3D, then go on.
 - On Windows keep Shapr3D open, not minimized, and the History panel visible. Opening a file as a new project closes the open project there first; it is saved.
 - At the end name the projects that were only steps on the way, so the user can delete them. The bridge cannot delete.
 - Check every part before you show it: look at the preview, compare size, volume and hole diameters with the request, and fix every warning.

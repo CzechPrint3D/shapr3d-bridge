@@ -31,7 +31,7 @@ Potřebuješ Shapr3D na Macu (macOS 14 nebo novější) nebo ve Windows 11 a pro
 1. Nainstaluj most:
 
    ```sh
-   uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1
+   uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.4.0
    ```
 
 2. Dokonči nastavení. Na Macu příkaz otevře správné stránky Nastavení a počká, až povolíš pomocnou aplikaci. Ve Windows se nic povolovat nemusí:
@@ -54,16 +54,17 @@ Otevři novou relaci a zeptej se: „Co mám otevřené v Shapr3D?“
 ## Dobré vědět
 
 - **Něco nejde?** `shapr3d-bridge doctor` všechno prověří a řekne, co udělat. Nic nemění.
-- **Aktualizace:** `shapr3d-bridge update`. Z verze 0.2 a starší naposledy ručně instalačním příkazem s `--force`.
+- **Aktualizace:** když vyjde nová verze, agent ti řekne, co přináší, a po tvém souhlasu ji nainstaluje. Můžeš ji spustit i sám: `shapr3d-bridge update`. Z verze 0.2 a starší naposledy ručně instalačním příkazem s `--force`.
 - Po aktualizaci restartuj agenta, jinak mu dál běží stará verze (Claude Desktop úplně ukončit, u OpenCode `opencode service restart`).
 - Nově vymodelované díly a prvky (díry, držák) jsou skutečná upravitelná tělesa, ale bez historie kroků. Skicovat, přidávat kroky a měnit rozměry uvnitř skic most
   zatím neumí.
 - Tvůj projekt zůstává beze změny, výsledek se otevře jako nový. Do otevřeného projektu se díl přidá, jen když o to řekneš.
 - Nejdřív dokonči rozdělanou čáru nebo nástroj. Agent do té doby nic neexportuje ani neotevře, takže ti práci nepokazí.
-- Na Macu jde Shapr3D při exportu asi na vteřinu dopředu. Chvíli nepiš. Ve Windows zůstane na pozadí, jen ho neminimalizuj.
+- Na Macu jde Shapr3D při exportu asi na vteřinu dopředu. Most si počká, až přestaneš psát, aby tam nespadly tvoje klávesy. Ve Windows zůstane na pozadí, jen ho neminimalizuj.
 - STL ukládá most vždy v milimetrech, i z projektu v palcích.
 - Agent spouští kód, kterým díly modeluje, s tvými právy. Nech si ho potvrzovat, hlavně u cizích souborů.
-- Most nic nikam neposílá. Co si agent přečte, jde ale do AI modelu, který používáš.
+- Most o tobě ani o tvých návrzích nic neposílá. Jen se jednou denně zeptá GitHubu na číslo nejnovější verze; vypneš to příkazem `shapr3d-bridge update off`.
+  Co si agent přečte, jde ale do AI modelu, který používáš.
 - Funguje i s **lokální AI** na vlastním hardwaru, třeba přes OpenCode. Co agent přečte, pak zůstane u tebe. Postup a naměřené výsledky jsou na stránce
   [Local AI](local-ai.md) (anglicky).
 

@@ -17,6 +17,7 @@ shapr3d-bridge doctor
 | "the import could not be verified" | Look into Shapr3D before you try again, the part may already be there. |
 | "Shapr3D does not offer this export now" | Do not click or type for a few seconds and try again: Shapr3D needs to be in front for a moment. |
 | "a sketch or tool is still in use" | Finish the line or tool in Shapr3D with Return, or cancel it with Esc. The agent touches nothing until then, so your work is safe. |
+| "a tool is switched on there and waits for a selection" | Press Esc in Shapr3D. A single key can switch a tool on, for example S for Scale. Nothing in your project was changed. |
 | "the Mac is locked" | Unlock it and try again. While the screen is locked, macOS gives no pictures and Shapr3D switches its menus off. |
 | "another agent is working with Shapr3D" | Agents take turns in the one Shapr3D window. Wait a moment, or stop the other one. |
 | "the Shapr3D window is minimized" (Windows) | Restore the window. It may be covered by others, but not minimized. |

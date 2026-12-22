@@ -41,7 +41,7 @@ Reading `.shapr` files, modelling and measuring work. There is no Shapr3D to con
 ## Install and set up
 
 ```sh
-uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1
+uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.4.0
 ```
 
 If the command `shapr3d-bridge` is not found afterwards, run `uv tool update-shell` and open a new terminal.
@@ -105,6 +105,8 @@ For other agents that read skills, copy the folder [`skills/shapr3d`](../skills/
 
 ## Update
 
+Your agent tells you when a new version is out, what it brings, and installs it if you agree (`shapr3d_update`). Or run this yourself:
+
 ```sh
 shapr3d-bridge update
 ```
@@ -112,6 +114,11 @@ shapr3d-bridge update
 It asks GitHub for the newest release and installs it. If the helper app changed, macOS asks for the permissions once more; the [changes](../CHANGELOG.md)
 say so. On Windows a running program cannot be replaced, so quit your agents first; the command prints the line to copy.
 If an agent was still running, the installation stops with "access denied" and the bridge is broken until you quit it and run the same line again.
+
+The daily look for a new version can be switched off with `shapr3d-bridge update off`. Versions 0.3 and older do not tell you about new ones, so run the command
+once more there.
+
+Installed as a plugin of Claude Code? Then Claude Code updates it: `claude plugin marketplace update shapr3d-bridge`, then `claude plugin update shapr3d@shapr3d-bridge`.
 
 Coming from 0.2 or older, which do not know `update` yet: run the install command above with `--force` added, then `shapr3d-bridge setup`.
 

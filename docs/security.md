@@ -1,7 +1,12 @@
 # Security and privacy
 
-**The bridge sends nothing anywhere.** It has no telemetry and opens no network connection. Only when you run `shapr3d-bridge update` does it ask GitHub for the
-newest version. What your agent reads through it (designs, screenshots, names) goes to the AI model you
+**The bridge sends nothing about you or your designs.** It has no telemetry. It opens one kind of network connection: at most once a day (after a failure again in an
+hour), and when you run `shapr3d-bridge update` or `shapr3d-bridge doctor`, it asks GitHub for the number of the newest version and what is new in it. The question contains nothing
+about you, your computer or your designs; like every web server, GitHub sees the internet address it comes from. `shapr3d-bridge update off` stops the daily question,
+`shapr3d-bridge update on` allows it again. Where the bridge cannot write down that it asked, for example in a sandbox, it does not ask by itself.
+A new version is installed only after you agree.
+
+What your agent reads through it (designs, screenshots, names) goes to the AI model you
 use. With a [local AI](local-ai.md) it stays on your own hardware.
 
 **Your agent can run code.** `shapr3d_create_part` runs Python written by the agent, with your rights and without a sandbox. Treat it like a terminal: keep your agent asking before

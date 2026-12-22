@@ -56,7 +56,7 @@ You need uv first: `brew install uv` on a Mac, `winget install astral-sh.uv` and
 1. **Install** shapr3d-bridge in a terminal:
 
    ```sh
-   uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1
+   uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.4.0
    ```
 
 2. **Set it up.** On a Mac this opens the right pages of System Settings and waits until you allow the helper app. On Windows nothing has to be allowed.
@@ -82,7 +82,7 @@ Start a new session of your agent and ask: *"What is open in Shapr3D?"*
 - **Check itself.** `shapr3d-bridge doctor` looks at everything it needs and says what to do.
 - **Update itself** with one command, `shapr3d-bridge update`.
 
-All 14 tools and the commands are on the page [Tools](docs/tools.md).
+All 15 tools and the commands are on the page [Tools](docs/tools.md).
 
 ## Install
 
@@ -96,7 +96,8 @@ every agent, the Claude Code plugin and how to remove the bridge.
 
 The [agent guide](docs/agent-guide.md) tells it every step and what it must never touch.
 
-**Update:** run `shapr3d-bridge update`, then restart your agent. On Windows quit your agents first.
+**Update:** when a new version is out, your agent tells you what it brings and installs it if you agree. You can also run `shapr3d-bridge update` yourself.
+Then restart your agent. On Windows quit your agents first and run the line it gives you.
 
 **Uninstall:** `shapr3d-bridge uninstall`, then `uv tool uninstall shapr3d-bridge`, and delete the server `shapr3d` from your agent.
 
@@ -106,7 +107,8 @@ The [agent guide](docs/agent-guide.md) tells it every step and what it must neve
   history steps: Shapr3D has no interface for creating steps. Dimensions inside sketches cannot be changed yet.
 - **Your project is never changed unasked.** Results open as a new project. Only if you say so, a part is added to the open one.
 - **Finish your sketch or tool first.** While one is unfinished, the agent does not export or open anything, so it cannot spoil your work.
-- **Do not type while it exports.** On a Mac, Shapr3D comes forward for about a second. On Windows it stays in the background; just do not minimize it.
+- **On a Mac, Shapr3D comes forward for about a second when it exports.** The bridge waits for a pause in your typing, so your keys do not end up there. On
+  Windows it stays in the background; just do not minimize it.
 - **Tested** with Shapr3D 26 (Pro plan) on macOS 27 and Windows 11. The free plan and working offline are not tested. Details are in the
   [guide](docs/guide.md#tested-with). Reports from other setups are welcome.
 
@@ -132,7 +134,8 @@ and measuring work.
 
 ## Security and privacy
 
-- **The bridge sends nothing anywhere.** No telemetry and no network connection. Only `shapr3d-bridge update` asks GitHub for the newest version.
+- **The bridge sends nothing about you or your designs.** No telemetry. Its only network connection: once a day it asks GitHub for the number of the newest
+  version. `shapr3d-bridge update off` stops that.
 - **Your agent can run code.** To model parts it runs Python with your rights and without a sandbox. Keep it asking before it runs, above all with files
   from strangers.
 - **On a Mac only the small helper app gets permissions**, not your agent. It talks to Shapr3D only and has a fixed list of actions. On Windows no
