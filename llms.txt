@@ -1,0 +1,31 @@
+# shapr3d-bridge
+
+> shapr3d-bridge is a free, open-source (MIT) MCP server that lets AI agents such as Claude Code, Claude Desktop, Codex, Cursor, VS Code and OpenCode work in the Shapr3D CAD app on macOS 14 or newer and Windows 11. It reads designs, changes dimensions of history steps while the history stays editable, models parts with build123d, opens them and exports to 11 formats. It also works with a local AI. Unofficial, not affiliated with Shapr3D.
+
+Install with uv: `uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1`, then `shapr3d-bridge setup` and `shapr3d-bridge add claude-code` (or `codex`, `opencode`). Update: `shapr3d-bridge update`.
+
+Limits: newly modelled geometry comes in as a solid without history steps, dimensions inside sketches cannot be changed yet, and it cannot control Shapr3D on an iPad.
+
+## Docs
+
+- [Guide for AI agents](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/docs/agent-guide.md): install, update, set up, check and remove the bridge for a person, with commands, expected output, errors and safety rules
+- [Skill](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/skills/shapr3d/SKILL.md): how an agent works with Shapr3D through the bridge
+- [README](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/README.md): what it does, quick start, limits, FAQ, security and privacy
+- [Install](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/docs/install.md): requirements, settings for each agent, Claude Code plugin, update, remove
+- [Guide](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/docs/guide.md): how to get good results, Windows, what is tested
+- [Tools](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/docs/tools.md): all tools and commands
+- [Local AI](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/docs/local-ai.md): a tested setup with a model on your own hardware
+- [Help](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/docs/troubleshooting.md): messages and what to do
+- [Changelog](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/CHANGELOG.md): what changed in each version
+
+## Development
+
+- [AGENTS.md](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/AGENTS.md): rules and commands for AI agents working on the code
+- [Contributing](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/CONTRIBUTING.md): how to test, what each file does
+- [Security](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/SECURITY.md): how to report a problem privately
+
+## Optional
+
+- [Security and privacy](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/docs/security.md): what the bridge can and cannot protect you from
+- [Short guide in Czech](https://raw.githubusercontent.com/CzechPrint3D/shapr3d-bridge/main/docs/cs.md)
+- [Latest release](https://github.com/CzechPrint3D/shapr3d-bridge/releases/latest)

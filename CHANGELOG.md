@@ -1,12 +1,12 @@
-# Changes
+# Changelog
 
-## 0.3.1
+## 0.3.1 (2026-12-16)
 
 - When the Mac is locked, the agent says so at once instead of waiting 25 seconds and naming a wrong reason.
 
 The macOS helper app is the same, so its permissions stay valid.
 
-## 0.3.0
+## 0.3.0 (2026-12-16)
 
 **Windows.** The agent can control Shapr3D on Windows 11 too: open, export, screenshot, menus and changed dimensions. No permissions and no administrator rights are needed.
 See [On Windows](docs/guide.md#on-windows).
@@ -31,14 +31,14 @@ Fixed:
 
 The macOS helper app is the same as before, so its permissions stay valid.
 
-## 0.2.1
+## 0.2.1 (2026-12-16)
 
 - New page about [local AI and local agents](docs/local-ai.md), with a tested setup and results.
 - An export no longer fails when you click into another app at the moment Shapr3D comes forward. The bridge waits and tries again.
 
 The helper app is still the same, so its permissions stay valid.
 
-## 0.2.0
+## 0.2.0 (2026-12-16)
 
 - New tool `shapr3d_change_dimensions`: other values for existing history steps, and the history stays editable. Shapr3D rebuilds a copy of the design, the agent gets
   size and volume before and after and the names of steps that failed.
@@ -49,6 +49,6 @@ The helper app is still the same, so its permissions stay valid.
 
 The helper app is the same as in 0.1.0, so its permissions stay valid.
 
-## 0.1.0
+## 0.1.0 (2026-12-16)
 
 - First public version.

@@ -1,21 +1,17 @@
-<p align="center">
-  <img src="docs/images/banner.png" alt="shapr3d-bridge: connect your AI agent to Shapr3D on macOS and Windows" width="100%">
-</p>
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/images/header-phone.png">
+  <img src="docs/images/header.png" width="100%" alt="shapr3d-bridge: your AI agent works in Shapr3D">
+</picture>
 
-<p align="center">
-  <a href="docs/install.md">Install</a> ·
-  <a href="docs/guide.md">Guide</a> ·
-  <a href="docs/tools.md">Tools</a> ·
-  <a href="docs/local-ai.md">Local AI</a> ·
-  <a href="docs/troubleshooting.md">Help</a> ·
-  <a href="docs/security.md">Security</a> ·
-  <a href="docs/cs.md">Česky</a>
-</p>
+**shapr3d-bridge is a free, open-source MCP server that lets your AI agent work in [Shapr3D](https://www.shapr3d.com)** on macOS and Windows. The
+agent reads the design you have open, changes its dimensions while the history stays editable, models new parts and exports them.
 
-Ask your AI agent about the design you have open in [Shapr3D](https://www.shapr3d.com), let it change dimensions while the history stays editable, or have a new
-part modelled and opened for you.
-Works with Claude, Codex, Cursor, VS Code, OpenCode and every other agent that speaks [MCP](https://modelcontextprotocol.io), and with a
-[local AI](docs/local-ai.md) on your own hardware.
+> **Unofficial.** Not made, endorsed or supported by Shapr3D. "Shapr3D" is a trademark of its owner. shapr3d-bridge contains no Shapr3D code
+> and does not modify the app.
+
+[Install](docs/install.md) · [Guide](docs/guide.md) · [Tools](docs/tools.md) · [Local AI](docs/local-ai.md) · [Help](docs/troubleshooting.md) · [Security](docs/security.md) · [Česky](docs/cs.md)
+
+Things you can say to your agent:
 
 > "Read the project I have open. Which fillets does it use?"
 >
@@ -36,50 +32,129 @@ project, your original stays as it is.
 </p>
 
 A STEP file carries no history, so a part that comes in through one is a plain solid you can no longer change step by step. Here the history is not lost.
-It works for lengths and angles of extrusions, fillets, chamfers, shells and offsets, and for variables. [More in the guide](docs/guide.md#change-a-dimension-and-keep-the-history).
+It works for lengths and angles of extrusions, fillets, chamfers, shells and offsets, and for variables. When a step does not work out with the new value,
+the agent tells you. [More in the guide](docs/guide.md#change-a-dimension-and-keep-the-history).
+
+## At a glance
+
+| Topic | Facts |
+|---|---|
+| **What it does** | connects AI agents to Shapr3D: read, change dimensions, model, open, export |
+| **Works with** | Claude Code, Claude Desktop, Codex, Cursor, VS Code, OpenCode and every other agent that speaks [MCP](https://modelcontextprotocol.io), also with a [local AI](docs/local-ai.md) |
+| **Needs** | macOS 14 or newer, or Windows 11, with [Shapr3D](https://www.shapr3d.com) installed and signed in, and [uv](https://docs.astral.sh/uv/). About 530 MB of space |
+| **Install** | [three commands](#quick-start), [an AI agent](#install), or the [Claude Code plugin](docs/install.md#claude-code-plugin) |
+| **Price and license** | free, [MIT](LICENSE), no account, no telemetry |
+| **Languages** | documentation in English, a [short guide in Czech](docs/cs.md) |
+| **For AI agents** | [docs/agent-guide.md](docs/agent-guide.md) to install it and set it up for a person, [SKILL.md](skills/shapr3d/SKILL.md) to work with Shapr3D, [AGENTS.md](AGENTS.md) to work on the code |
 
 ## Quick start
 
-You need [Shapr3D](https://www.shapr3d.com) on a Mac (macOS 14 or newer) or on Windows 11, and [uv](https://docs.astral.sh/uv/): `brew install uv` on a Mac,
-`winget install astral-sh.uv` and `winget install Git.Git` on Windows.
+You need uv first: `brew install uv` on a Mac, `winget install astral-sh.uv` and `winget install Git.Git` on Windows.
 
-**1. Install**
+1. **Install** shapr3d-bridge in a terminal:
+
+   ```sh
+   uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1
+   ```
+
+2. **Set it up.** On a Mac this opens the right pages of System Settings and waits until you allow the helper app. On Windows nothing has to be allowed.
+
+   ```sh
+   shapr3d-bridge setup
+   ```
+
+3. **Add it to your agent** (`claude-code`, `codex` or `opencode`; [all others](docs/install.md#add-it-to-your-agent)):
+
+   ```sh
+   shapr3d-bridge add claude-code
+   ```
+
+Start a new session of your agent and ask: *"What is open in Shapr3D?"*
+
+## What it can do
+
+- **Read a design.** History steps with their dimensions, sketches, folders and drawings, from the open project or a `.shapr` file.
+- **Change dimensions.** New values for existing history steps and variables. Shapr3D rebuilds the model and the history stays editable.
+- **Model parts.** New and changed parts, measured and checked, with a preview before you open them.
+- **Work with the app.** Open files, export to 11 formats, take screenshots, undo, switch views.
+- **Check itself.** `shapr3d-bridge doctor` looks at everything it needs and says what to do.
+- **Update itself** with one command, `shapr3d-bridge update`.
+
+All 14 tools and the commands are on the page [Tools](docs/tools.md).
+
+## Install
+
+The [quick start](#quick-start) is all most people need. [docs/install.md](docs/install.md) has the details for Mac, Windows and Linux, the settings for
+every agent, the Claude Code plugin and how to remove the bridge.
+
+**With an AI agent** (Claude Code, Codex, Cursor…), ask it:
+
+> Install shapr3d-bridge on this computer, or update it, and help me set it up. Follow
+> https://github.com/CzechPrint3D/shapr3d-bridge/blob/main/docs/agent-guide.md
+
+The [agent guide](docs/agent-guide.md) tells it every step and what it must never touch.
+
+**Update:** run `shapr3d-bridge update`, then restart your agent. On Windows quit your agents first.
+
+**Uninstall:** `shapr3d-bridge uninstall`, then `uv tool uninstall shapr3d-bridge`, and delete the server `shapr3d` from your agent.
+
+## Good to know
+
+- **New geometry has no history.** Parts and features the agent models, such as holes or a bracket, come in as real, editable solids, but without
+  history steps: Shapr3D has no interface for creating steps. Dimensions inside sketches cannot be changed yet.
+- **Your project is never changed unasked.** Results open as a new project. Only if you say so, a part is added to the open one.
+- **Finish your sketch or tool first.** While one is unfinished, the agent does not export or open anything, so it cannot spoil your work.
+- **Do not type while it exports.** On a Mac, Shapr3D comes forward for about a second. On Windows it stays in the background; just do not minimize it.
+- **Tested** with Shapr3D 26 (Pro plan) on macOS 27 and Windows 11. The free plan and working offline are not tested. Details are in the
+  [guide](docs/guide.md#tested-with). Reports from other setups are welcome.
+
+## FAQ
+
+**Does the history really stay?** Yes, when the agent changes a dimension of an existing step or a variable. Newly modelled parts and features have no
+history steps.
+
+**Can it damage my project?** It works on a copy that opens as a new project and leaves the original alone. It cannot delete, rename, share or publish
+anything.
+
+**Does it send my designs anywhere?** The bridge itself does not. What your agent reads goes to the AI model you use. With a
+[local AI](docs/local-ai.md) it stays with you.
+
+**Does it work with ChatGPT or Gemini?** With every agent that can start a local (stdio) MCP server. `shapr3d-bridge config` prints the settings.
+
+**Does Shapr3D have an official MCP server?** Not yet. Shapr3D has [announced one](https://discourse.shapr3d.com/t/43011) for early 2027.
+
+**Is there a version for iPad or Linux?** It cannot control Shapr3D on an iPad. On Linux, where Shapr3D does not exist, reading `.shapr` files, modelling
+and measuring work.
+
+**What does it cost?** Nothing. It is open source under the MIT license.
+
+## Security and privacy
+
+- **The bridge sends nothing anywhere.** No telemetry and no network connection. Only `shapr3d-bridge update` asks GitHub for the newest version.
+- **Your agent can run code.** To model parts it runs Python with your rights and without a sandbox. Keep it asking before it runs, above all with files
+  from strangers.
+- **On a Mac only the small helper app gets permissions**, not your agent. It talks to Shapr3D only and has a fixed list of actions. On Windows no
+  permission and no administrator rights are needed.
+
+What this protects you from, and what remains, is on the [security page](docs/security.md). Found a security problem? See [SECURITY.md](SECURITY.md).
+
+## Troubleshooting
+
+Let the bridge check itself first. It changes nothing and says what to do:
 
 ```sh
-uv tool install git+https://github.com/CzechPrint3D/shapr3d-bridge@v0.3.1
+shapr3d-bridge doctor
 ```
 
-**2. Set it up.** On a Mac this opens the right pages of System Settings and waits until you allow the helper app. On Windows nothing has to be allowed.
+The most common messages and their solutions are on the [help page](docs/troubleshooting.md). Something else? Attach the output of `doctor` to an
+[issue](https://github.com/CzechPrint3D/shapr3d-bridge/issues), without the names and designs you don't want to share.
 
-```sh
-shapr3d-bridge setup
-```
+## Development
 
-**3. Add it to your agent** (`claude-code`, `codex` or `opencode`; [all others](docs/install.md#add-it-to-your-agent))
+Python, with a small helper in Swift for the Mac and in PowerShell for Windows. How to test, what each file does and what to keep in mind are in
+[CONTRIBUTING.md](CONTRIBUTING.md), a short version for AI agents in [AGENTS.md](AGENTS.md).
 
-```sh
-shapr3d-bridge add claude-code
-```
+## License
 
-Start a new session and ask: *"What is open in Shapr3D?"*
-
-Something does not work? `shapr3d-bridge doctor` checks everything and says what to do. New version? `shapr3d-bridge update`.
-
-## What you get
-
-| | What your agent can do |
-|---|---|
-| **Read** | History steps with their dimensions, sketches, folders and drawings, from the open project or a `.shapr` file |
-| **Change dimensions** | New values for existing history steps and variables. Shapr3D rebuilds the model and the history stays editable |
-| **Model** | New and changed parts, measured and checked, with a preview before you open them |
-| **Work with the app** | Open, export to 11 formats, screenshot, undo, views |
-
-**Good to know:** new parts and features the agent models, such as holes or a bracket, come in as real, editable solids, but without history steps: Shapr3D
-has no interface for creating steps, and dimensions inside sketches cannot be changed yet. Your project is never changed unasked: results open as a new one.
-
-## Unofficial
-
-This project is not made, endorsed or supported by Shapr3D, and "Shapr3D" is a trademark of its owner. It contains no Shapr3D code and does not modify the app.
-Shapr3D has announced an [official MCP server](https://discourse.shapr3d.com/t/43011) for early 2027.
-
-Made by [Czech Print 3D](https://www.czechprint3d.cz) · [MIT license](LICENSE) · [Credits](THIRD_PARTY_LICENSES.md) · [Changes](CHANGELOG.md)
+Made by [Czech Print 3D](https://www.czechprint3d.cz/?lang=en). [MIT](LICENSE). Changes: [CHANGELOG.md](CHANGELOG.md). Parts by others:
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
